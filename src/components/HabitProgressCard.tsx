@@ -43,6 +43,8 @@ interface HabitProgressCardProps {
   habit: Habit;
   onUpdate: () => void;
   onEdit: (habit: Habit) => void;
+  onToggle?: (habitId: string) => Promise<void> | void;
+  onDelete?: (habitId: string) => Promise<void> | void;
 }
 
 const categoryIcons: Record<string, React.ElementType> = {
@@ -67,7 +69,7 @@ const categoryColors: Record<string, string> = {
   general: "text-muted-foreground bg-muted",
 };
 
-export default function HabitProgressCard({ habit, onUpdate, onEdit }: HabitProgressCardProps) {
+export default function HabitProgressCard({ habit, onUpdate, onEdit, onToggle, onDelete }: HabitProgressCardProps) {
   const { t } = useTranslation();
   const { user } = useAuth();
   const { toast } = useToast();
@@ -87,11 +89,21 @@ export default function HabitProgressCard({ habit, onUpdate, onEdit }: HabitProg
 
   const toggleCompletion = async () => {
     if (!user || isLoading) return;
-    
+
+    if (!habit.completed_today) {
+      setShowConfetti(true);
+      setTimeout(() => setShowConfetti(false), 650);
+    }
+
+    if (onToggle) {
+      await onToggle(habit.id);
+      return;
+    }
+
     setIsLoading(true);
     try {
       const today = new Date().toISOString().split("T")[0];
-      
+
       if (habit.completed_today) {
         await supabase
           .from("habit_logs")
@@ -106,14 +118,10 @@ export default function HabitProgressCard({ habit, onUpdate, onEdit }: HabitProg
             user_id: user.id,
             completed_at: today,
           });
-        
-        // Show completion animation
-        setShowConfetti(true);
-        setTimeout(() => setShowConfetti(false), 1000);
       }
-      
+
       onUpdate();
-    } catch (error) {
+    } catch {
       toast({
         title: t("common.error"),
         description: t("dashboard.failed_update_habit"),
@@ -126,20 +134,25 @@ export default function HabitProgressCard({ habit, onUpdate, onEdit }: HabitProg
 
   const deleteHabit = async () => {
     if (!user) return;
-    
+
+    if (onDelete) {
+      await onDelete(habit.id);
+      return;
+    }
+
     try {
       await supabase
         .from("habits")
         .delete()
         .eq("id", habit.id);
-      
+
       toast({
         title: t("habit_card.habit_deleted"),
         description: t("habit_card.habit_removed"),
       });
-      
+
       onUpdate();
-    } catch (error) {
+    } catch {
       toast({
         title: t("common.error"),
         description: t("dashboard.failed_update_habit"),

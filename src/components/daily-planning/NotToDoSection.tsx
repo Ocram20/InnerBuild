@@ -1,5 +1,4 @@
-import { useState, useEffect } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { useState, useEffect, useMemo } from "react";
 import { untypedTable } from "@/integrations/supabase/untyped-client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -8,11 +7,18 @@ import { Progress } from "@/components/ui/progress";
 import { Plus, Trash2, ShieldX, ShieldCheck, ShieldAlert, GripVertical } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import LoadingSpinner from "@/components/LoadingSpinner";
-import { DragDropContext, Droppable, Draggable, DropResult, DraggableProvided, DraggableStateSnapshot, DraggableRubric } from "@hello-pangea/dnd";
+import {
+  DragDropContext,
+  Droppable,
+  Draggable,
+  DropResult,
+  DraggableProvided,
+  DraggableStateSnapshot,
+  DraggableRubric,
+} from "@hello-pangea/dnd";
 import { useTranslation } from "react-i18next";
 import { cleanupExpiredDailyPlanningItems } from "@/lib/dailyPlanningCleanup";
 import { useDynamicTranslation } from "@/hooks/useDynamicTranslation";
-import { useMemo } from "react";
 
 interface NotToDoItem {
   id: string;
@@ -28,9 +34,31 @@ interface NotToDoSectionProps {
   planningMode: "today" | "tomorrow";
 }
 
-// suggestion items will come from translations
 const SUGGESTED_NOT_TO_DO_KEY = "not_to_do_section.suggested_items";
 
+function getOrderStorageKey(userId: string | undefined) {
+  return `innerbuild_nottodo_order_${userId || "anon"}`;
+}
+
+function loadStoredOrder(userId: string | undefined): string[] {
+  if (!userId) return [];
+  try {
+    const raw = localStorage.getItem(getOrderStorageKey(userId));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredOrder(userId: string | undefined, ids: string[]) {
+  if (!userId) return;
+  try {
+    localStorage.setItem(getOrderStorageKey(userId), JSON.stringify(ids));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSectionProps) {
   const { t, i18n } = useTranslation();
@@ -41,12 +69,13 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
   const { toast } = useToast();
   const dayLabel = planningMode === "today" ? t("activity_calendar.legend.today") : t("daily_planning.tomorrow");
   const dayLabelLower = dayLabel.charAt(0).toLowerCase() + dayLabel.slice(1);
-  
-  const rawItemTitles = useMemo(() => items.map((item) => item.title).filter((v): v is string => typeof v === "string" && v.trim().length > 0), [items]);
-  // We take the first item's original_language as a representative for the batch, 
-  // or we could handle them individually, but since it's a section, usually they share the same origin.
-  // Actually, useDynamicTranslation takes one originalLanguage.
+
+  const rawItemTitles = useMemo(
+    () => items.map((item) => item.title).filter((v): v is string => typeof v === "string" && v.trim().length > 0),
+    [items]
+  );
   const { display } = useDynamicTranslation(rawItemTitles, items[0]?.original_language);
+
   useEffect(() => {
     if (userId) {
       fetchItems();
@@ -56,14 +85,14 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
   const fetchItems = async () => {
     if (!userId) return;
     await cleanupExpiredDailyPlanningItems(userId);
-    
+
     const { data: itemsData, error: itemsError } = await untypedTable("not_to_do_items")
       .select("*")
       .eq("user_id", userId)
       .eq("is_active", true)
       .order("created_at", { ascending: true });
 
-    const { data: logsData, error: logsError } = await untypedTable("not_to_do_logs")
+    const { data: logsData } = await untypedTable("not_to_do_logs")
       .select("*")
       .eq("user_id", userId)
       .eq("log_date", targetDate);
@@ -81,6 +110,21 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
           original_language: item.original_language,
         };
       });
+
+      const savedOrder = loadStoredOrder(userId);
+      if (savedOrder.length > 0) {
+        const orderMap = new Map<string, number>();
+        savedOrder.forEach((id, idx) => orderMap.set(id, idx));
+        typedData.sort((a, b) => {
+          const ia = orderMap.get(a.id);
+          const ib = orderMap.get(b.id);
+          if (ia !== undefined && ib !== undefined) return ia - ib;
+          if (ia !== undefined) return -1;
+          if (ib !== undefined) return 1;
+          return 0;
+        });
+      }
+
       setItems(typedData);
       setShowSuggestions(typedData.length === 0);
     }
@@ -89,7 +133,7 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
 
   const addItem = async (title?: string) => {
     if (!userId) return;
-    const itemTitle = title || newItem.trim();
+    const itemTitle = (title ?? newItem).trim();
     if (!itemTitle) return;
 
     const { data, error } = await untypedTable("not_to_do_items")
@@ -109,13 +153,23 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
         variant: "destructive",
       });
     } else if (data) {
-      setItems([...items, { 
-        id: data.id, 
-        title: data.title, 
-        status: "pending", 
-        log_id: null,
-        original_language: data.original_language
-      }]);
+      setItems((prev) => {
+        const next: NotToDoItem[] = [
+          ...prev,
+          {
+            id: data.id,
+            title: data.title,
+            status: "pending",
+            log_id: null,
+            original_language: data.original_language,
+          },
+        ];
+        saveStoredOrder(
+          userId,
+          next.map((i) => i.id)
+        );
+        return next;
+      });
       setNewItem("");
       setShowSuggestions(false);
       toast({
@@ -126,6 +180,10 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
   };
 
   const updateStatus = async (item: NotToDoItem, newStatus: "avoided" | "broken") => {
+    const previousStatus = item.status;
+    // Optimistic update
+    setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, status: newStatus } : i)));
+
     let error = null;
     let newLogId = item.log_id;
 
@@ -138,7 +196,6 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
       error = res.error;
       if (res.data) newLogId = res.data.id;
     } else {
-      // Check if a log already exists for this not_to_do item on this target date to prevent 409 Conflict
       const { data: existingLog } = await untypedTable("not_to_do_logs")
         .select("id")
         .eq("user_id", userId)
@@ -170,15 +227,16 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
     }
 
     if (error) {
+      setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, status: previousStatus } : i)));
       toast({
         title: t("common.error"),
         description: t("not_to_do_section.error_update"),
         variant: "destructive",
       });
     } else {
-      setItems(items.map(i => 
-        i.id === item.id ? { ...i, status: newStatus, log_id: newLogId } : i
-      ));
+      setItems((prev) =>
+        prev.map((i) => (i.id === item.id ? { ...i, status: newStatus, log_id: newLogId } : i))
+      );
       if (newStatus === "avoided") {
         toast({
           title: t("common.success"),
@@ -189,37 +247,49 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
   };
 
   const deleteItem = async (id: string) => {
+    const previousItems = items;
+    setItems((prev) => prev.filter((i) => i.id !== id));
+
     const { error } = await untypedTable("not_to_do_items")
       .update({ is_active: false })
       .eq("id", id);
 
     if (error) {
+      setItems(previousItems);
       toast({
         title: t("common.error"),
         description: t("not_to_do_section.error_delete"),
         variant: "destructive",
       });
     } else {
-      setItems(items.filter(i => i.id !== id));
+      saveStoredOrder(
+        userId,
+        previousItems.filter((i) => i.id !== id).map((i) => i.id)
+      );
     }
   };
 
   const handleDragEnd = (result: DropResult) => {
     if (!result.destination) return;
+    if (result.source.index === result.destination.index) return;
 
     const reorderedItems = Array.from(items);
     const [removed] = reorderedItems.splice(result.source.index, 1);
     reorderedItems.splice(result.destination.index, 0, removed);
 
     setItems(reorderedItems);
+    saveStoredOrder(
+      userId,
+      reorderedItems.map((i) => i.id)
+    );
   };
 
-  const avoidedCount = items.filter(i => i.status === "avoided").length;
+  const avoidedCount = items.filter((i) => i.status === "avoided").length;
   const progressPercent = items.length > 0 ? (avoidedCount / items.length) * 100 : 0;
 
   const allSuggestions = t(SUGGESTED_NOT_TO_DO_KEY, { returnObjects: true }) as string[];
-  const availableSuggestions = allSuggestions
-    .filter(s => !items.some(i => i.title.toLowerCase() === s.toLowerCase()))
+  const availableSuggestions = (Array.isArray(allSuggestions) ? allSuggestions : [])
+    .filter((s) => !items.some((i) => i.title.toLowerCase() === s.toLowerCase()))
     .slice(0, 3);
 
   const renderItemRow = (
@@ -238,11 +308,11 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
           ...provided.draggableProps.style,
           opacity: 1,
         }}
-        className={`flex items-center gap-3 p-3 rounded-lg border transition-colors ${
+        className={`flex items-center gap-2.5 p-3 rounded-xl border transition-colors ${
           isClone ? "pointer-events-none" : ""
         } ${
           snapshot.isDragging
-            ? "shadow-lg bg-card border-primary/30 z-50"
+            ? "shadow-lg bg-card border-primary/40 z-50"
             : item.status === "avoided"
               ? "bg-success/5 border-success/20"
               : item.status === "broken"
@@ -250,12 +320,16 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
                 : "bg-muted/30 border-border/50 hover:border-border"
         }`}
       >
-        <div {...provided.dragHandleProps} className="cursor-grab">
-          <GripVertical className="h-4 w-4 text-muted-foreground" />
+        <div
+          {...provided.dragHandleProps}
+          className="cursor-grab active:cursor-grabbing touch-none p-1 -ml-1 text-muted-foreground/70 hover:text-foreground shrink-0"
+          aria-label="Drag to reorder"
+        >
+          <GripVertical className="h-4 w-4" />
         </div>
-        <span className="flex-1 text-sm">{display(item.title)}</span>
+        <span className="flex-1 min-w-0 text-sm break-words leading-snug">{display(item.title)}</span>
 
-        <div className="flex gap-1">
+        <div className="flex gap-1 shrink-0">
           <Button
             size="icon"
             variant={item.status === "avoided" ? "default" : "ghost"}
@@ -314,21 +388,37 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
         )}
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex gap-2">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            addItem();
+          }}
+          className="flex gap-2"
+        >
           <Input
+            dir="ltr"
+            type="text"
+            autoComplete="off"
+            autoCorrect="on"
+            enterKeyHint="done"
             placeholder={t("daily_planning.what_to_avoid", { day: dayLabelLower })}
             value={newItem}
             onChange={(e) => setNewItem(e.target.value)}
-            onKeyPress={(e) => e.key === "Enter" && addItem()}
-            className="flex-1"
+            className="flex-1 min-w-0 h-11 rounded-xl text-base sm:text-sm bg-background px-3.5"
           />
-          <Button onClick={() => addItem()} size="icon" className="shrink-0" variant="outline">
+          <Button
+            type="submit"
+            disabled={!newItem.trim()}
+            size="icon"
+            className="shrink-0 h-11 w-11 rounded-xl"
+            variant="outline"
+          >
             <Plus className="h-4 w-4" />
           </Button>
-        </div>
+        </form>
 
         {showSuggestions && availableSuggestions.length > 0 && (
-          <div className="p-3 rounded-lg bg-destructive/5 border border-destructive/10">
+          <div className="p-3 rounded-xl bg-destructive/5 border border-destructive/10">
             <p className="text-xs font-medium text-muted-foreground mb-2">
               {t("not_to_do_section.quick_suggestions")}
             </p>
@@ -336,10 +426,11 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
               {availableSuggestions.map((suggestion) => (
                 <Button
                   key={suggestion}
+                  type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => addItem(suggestion)}
-                  className="text-xs h-7"
+                  className="text-xs h-8 rounded-lg"
                 >
                   <Plus className="h-3 w-3 mr-1" />
                   {suggestion}
@@ -361,10 +452,12 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
               <div
                 {...provided.droppableProps}
                 ref={provided.innerRef}
-                className="space-y-2 max-h-64 overflow-y-auto"
+                className="space-y-2"
               >
                 {loading ? (
-                  <div className="flex items-center justify-center py-4"><LoadingSpinner /></div>
+                  <div className="flex items-center justify-center py-4">
+                    <LoadingSpinner />
+                  </div>
                 ) : items.length === 0 ? (
                   <div className="text-center py-8 text-muted-foreground">
                     <ShieldX className="h-10 w-10 mx-auto mb-2 opacity-50" />
@@ -372,11 +465,11 @@ export function NotToDoSection({ userId, targetDate, planningMode }: NotToDoSect
                     <p className="text-sm">{t("not_to_do_section.add_negative_habits")}</p>
                   </div>
                 ) : (
-                    items.map((item, index) => (
-                      <Draggable key={item.id} draggableId={item.id} index={index}>
-                        {(provided, snapshot) => renderItemRow(item, provided, snapshot)}
-                      </Draggable>
-                    ))
+                  items.map((item, index) => (
+                    <Draggable key={item.id} draggableId={item.id} index={index}>
+                      {(dragProvided, dragSnapshot) => renderItemRow(item, dragProvided, dragSnapshot)}
+                    </Draggable>
+                  ))
                 )}
                 {provided.placeholder}
               </div>

@@ -261,78 +261,91 @@ export function AntiTriggerPlanSection() {
         </CardContent>
       </Card>
 
-      {/* Modern Compact Modal / Bottom Sheet */}
+      {/* Consistent App Modal matching CreateHabitModal / EditHabitModal */}
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
-        <DialogContent className="sm:max-w-md bg-background dark:bg-slate-950 border-border/80 text-foreground rounded-2xl p-5 shadow-2xl">
-          <DialogHeader className="pb-2">
-            <DialogTitle className="flex items-center gap-2 text-base font-bold text-[#4D87D9] dark:text-[#619BF0]">
-              <Shield className="h-5 w-5 text-[#4D87D9] dark:text-[#619BF0]" />
+        <DialogContent className="rounded-2xl max-w-md max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Shield className="h-5 w-5 text-primary" />
               {t("anti_trigger_plan.modal_title", "Nuova Ricetta Anti-Trigger")}
             </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
+            <DialogDescription>
               {t("anti_trigger_plan.modal_subtitle", "Programma una risposta automatica istantanea quando si presenta uno specifico trigger.")}
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3.5 py-2">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-amber-600 dark:text-amber-300 flex items-center gap-1">
-                <span>{t("anti_trigger_plan.if_question", "SE (Qual è il trigger o situazione a rischio?)")}</span>
-              </label>
-              <Input
-                placeholder={t("anti_trigger_plan.if_placeholder", "Es. Mi sento solo / annoiato a tarda notte...")}
-                value={newPlan.trigger}
-                onChange={(e) => setNewPlan((prev) => ({ ...prev, trigger: e.target.value }))}
-                className="bg-muted/40 dark:bg-slate-900 border-border/60 focus:border-[#4D87D9] text-xs sm:text-sm h-10 rounded-xl"
-              />
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              addPlan();
+            }}
+            className="space-y-4 pt-1"
+          >
+            <div className="space-y-4 bg-muted/30 p-4 rounded-xl border border-border/50">
+              <div className="space-y-2">
+                <label htmlFor="anti-trigger-if" className="text-sm font-medium text-foreground block">
+                  {t("anti_trigger_plan.if_question", "SE (Qual è il trigger o situazione a rischio?)")}
+                </label>
+                <Input
+                  id="anti-trigger-if"
+                  dir="ltr"
+                  placeholder={t("anti_trigger_plan.if_placeholder", "Es. Mi sento solo / annoiato a tarda notte...")}
+                  value={newPlan.trigger}
+                  onChange={(e) => setNewPlan((prev) => ({ ...prev, trigger: e.target.value }))}
+                  className="rounded-xl bg-background"
+                  required
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label htmlFor="anti-trigger-then" className="text-sm font-medium text-foreground block">
+                  {t("anti_trigger_plan.then_question", "ALLORA (Quale azione esegui immediatamente?)")}
+                </label>
+                <Input
+                  id="anti-trigger-then"
+                  dir="ltr"
+                  placeholder={t("anti_trigger_plan.then_placeholder", "Es. Faccio 15 piegamenti o metto il telefono in cucina...")}
+                  value={newPlan.action}
+                  onChange={(e) => setNewPlan((prev) => ({ ...prev, action: e.target.value }))}
+                  className="rounded-xl bg-background"
+                  required
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label htmlFor="anti-trigger-why" className="text-sm font-medium text-foreground block">
+                  {t("anti_trigger_plan.why_question", "PERCHÉ (Beneficio atteso - opzionale)")}
+                </label>
+                <Input
+                  id="anti-trigger-why"
+                  dir="ltr"
+                  placeholder={t("anti_trigger_plan.why_placeholder", "Es. Rompe l'automatismo e rinfresca la mente...")}
+                  value={newPlan.benefit}
+                  onChange={(e) => setNewPlan((prev) => ({ ...prev, benefit: e.target.value }))}
+                  className="rounded-xl bg-background"
+                />
+              </div>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[#4D87D9] dark:text-[#619BF0] flex items-center gap-1">
-                <span>{t("anti_trigger_plan.then_question", "ALLORA (Quale azione esegui immediatamente?)")}</span>
-              </label>
-              <Input
-                placeholder={t("anti_trigger_plan.then_placeholder", "Es. Faccio 15 piegamenti o metto il telefono in cucina...")}
-                value={newPlan.action}
-                onChange={(e) => setNewPlan((prev) => ({ ...prev, action: e.target.value }))}
-                className="bg-muted/40 dark:bg-slate-900 border-border/60 focus:border-[#4D87D9] text-xs sm:text-sm h-10 rounded-xl"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
-                <span>{t("anti_trigger_plan.why_question", "PERCHÉ (Beneficio atteso - opzionale)")}</span>
-              </label>
-              <Input
-                placeholder={t("anti_trigger_plan.why_placeholder", "Es. Rompe l'automatismo e rinfresca la mente...")}
-                value={newPlan.benefit}
-                onChange={(e) => setNewPlan((prev) => ({ ...prev, benefit: e.target.value }))}
-                className="bg-slate-900 border-border/60 focus:border-[#4D87D9] text-xs sm:text-sm h-10 rounded-xl"
-              />
-            </div>
-          </div>
-
-          <DialogFooter className="pt-2 flex-row gap-2 justify-end">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setIsModalOpen(false)}
-              className="text-xs text-muted-foreground rounded-xl"
-            >
-              {t("common.cancel", "Annulla")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={addPlan}
-              disabled={saving}
-              className="text-xs bg-[#4D87D9] hover:bg-[#3b75c7] text-white font-medium gap-1 rounded-xl px-4"
-            >
-              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-              {t("anti_trigger_plan.save_recipe", "Salva Ricetta")}
-            </Button>
-          </DialogFooter>
+            <DialogFooter className="flex flex-row gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setIsModalOpen(false)}
+                className="flex-1 rounded-xl"
+              >
+                {t("common.cancel", "Annulla")}
+              </Button>
+              <Button
+                type="submit"
+                disabled={saving || !newPlan.trigger.trim() || !newPlan.action.trim()}
+                className="flex-1 gradient-primary text-primary-foreground rounded-xl shadow-soft gap-1.5"
+              >
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                {t("anti_trigger_plan.save_recipe", "Salva Ricetta")}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </>

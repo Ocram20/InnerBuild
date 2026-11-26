@@ -1,9 +1,11 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { useTheme } from "next-themes";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { localizeSuggestedHabitTitle } from "@/lib/templateLocalization";
@@ -17,7 +19,6 @@ import {
   Bell,
   BellRing,
   CheckCircle2,
-  Clock,
   Flame,
   Moon,
   Shield,
@@ -25,6 +26,8 @@ import {
   Calendar,
   Save,
   Send,
+  RotateCcw,
+  Pencil,
 } from "lucide-react";
 import BottomNavigation from "@/components/BottomNavigation";
 
@@ -33,15 +36,19 @@ interface HabitNotificationConfig {
   rawTitle: string;
   enabled: boolean;
   time: string;
+  customMessage?: string;
 }
 
 interface ToolNotificationConfig {
   enabled: boolean;
   time: string;
+  customMessage?: string;
 }
 
 export default function NotificationSettings() {
   const { t } = useTranslation();
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme === "dark";
   const { user } = useAuth();
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -67,21 +74,25 @@ export default function NotificationSettings() {
   const [detoxConfig, setDetoxConfig] = useState<ToolNotificationConfig>({
     enabled: true,
     time: "12:00",
+    customMessage: "",
   });
 
   const [eveningConfig, setEveningConfig] = useState<ToolNotificationConfig>({
     enabled: true,
     time: "21:30",
+    customMessage: "",
   });
 
   const [dailyPlanningConfig, setDailyPlanningConfig] = useState<ToolNotificationConfig>({
     enabled: true,
     time: "08:00",
+    customMessage: "",
   });
 
   const [renewalConfig, setRenewalConfig] = useState<ToolNotificationConfig>({
     enabled: true,
     time: "20:00",
+    customMessage: "",
   });
 
   // Active User Habits Notification Configurations
@@ -102,6 +113,30 @@ export default function NotificationSettings() {
     fetchUserDataAndSettings();
   }, [user]);
 
+  const buildSnapshot = (
+    detox: ToolNotificationConfig,
+    evening: ToolNotificationConfig,
+    dailyPlanning: ToolNotificationConfig,
+    renewal: ToolNotificationConfig,
+    habits: HabitNotificationConfig[]
+  ) =>
+    JSON.stringify({
+      detox: { enabled: detox.enabled, time: detox.time, customMessage: detox.customMessage || "" },
+      evening: { enabled: evening.enabled, time: evening.time, customMessage: evening.customMessage || "" },
+      dailyPlanning: {
+        enabled: dailyPlanning.enabled,
+        time: dailyPlanning.time,
+        customMessage: dailyPlanning.customMessage || "",
+      },
+      renewal: { enabled: renewal.enabled, time: renewal.time, customMessage: renewal.customMessage || "" },
+      habits: habits.map((h) => ({
+        id: h.id,
+        enabled: h.enabled,
+        time: h.time,
+        customMessage: h.customMessage || "",
+      })),
+    });
+
   const persistPreferencesToStorage = (
     detox: ToolNotificationConfig,
     evening: ToolNotificationConfig,
@@ -112,15 +147,32 @@ export default function NotificationSettings() {
     activeRenewal: boolean
   ) => {
     const preferences = {
-      detox,
-      evening,
-      dailyPlanning,
-      renewal,
+      detox: {
+        enabled: detox.enabled,
+        time: detox.time,
+        customMessage: detox.customMessage || "",
+      },
+      evening: {
+        enabled: evening.enabled,
+        time: evening.time,
+        customMessage: evening.customMessage || "",
+      },
+      dailyPlanning: {
+        enabled: dailyPlanning.enabled,
+        time: dailyPlanning.time,
+        customMessage: dailyPlanning.customMessage || "",
+      },
+      renewal: {
+        enabled: renewal.enabled,
+        time: renewal.time,
+        customMessage: renewal.customMessage || "",
+      },
       habits: habits.map((h) => ({
         id: h.id,
         rawTitle: h.rawTitle,
         enabled: h.enabled,
         time: h.time,
+        customMessage: h.customMessage || "",
       })),
       hasActiveDetoxChallenges: activeDetox,
       hasActiveRenewalJourney: activeRenewal,
@@ -135,7 +187,6 @@ export default function NotificationSettings() {
   const fetchUserDataAndSettings = async () => {
     if (!user) return;
     try {
-      // 1. Fetch ACTIVE habits (is_active = true)
       const { data: habitsData } = await supabase
         .from("habits")
         .select("id, title, is_active")
@@ -145,18 +196,15 @@ export default function NotificationSettings() {
 
       const activeHabits = habitsData || [];
 
-      // 2. Fetch ACTIVE Detox Challenges (status = 'active')
       const { data: challengesData } = await supabase
         .from("detox_challenges")
         .select("id")
         .eq("user_id", user.id)
         .eq("status", "active");
 
-      const activeDetoxCount = (challengesData || []).length;
-      const activeDetoxStatus = activeDetoxCount > 0;
+      const activeDetoxStatus = (challengesData || []).length > 0;
       setHasActiveDetoxChallenges(activeDetoxStatus);
 
-      // 3. Fetch ACTIVE Renewal Recovery Journey (is_active = true)
       const { data: journeyData } = await supabase
         .from("recovery_journey")
         .select("id, is_active")
@@ -167,25 +215,28 @@ export default function NotificationSettings() {
       const activeJourneyStatus = Boolean(journeyData && journeyData.is_active);
       setHasActiveRenewalJourney(activeJourneyStatus);
 
-      // 4. Load saved notification preferences from localStorage if present
-      let loadedDetox = { enabled: true, time: "12:00" };
-      let loadedEvening = { enabled: true, time: "21:30" };
-      let loadedDailyPlanning = { enabled: true, time: "08:00" };
-      let loadedRenewal = { enabled: true, time: "20:00" };
-      const savedHabitsMap = new Map<string, { enabled: boolean; time: string }>();
+      let loadedDetox: ToolNotificationConfig = { enabled: true, time: "12:00", customMessage: "" };
+      let loadedEvening: ToolNotificationConfig = { enabled: true, time: "21:30", customMessage: "" };
+      let loadedDailyPlanning: ToolNotificationConfig = { enabled: true, time: "08:00", customMessage: "" };
+      let loadedRenewal: ToolNotificationConfig = { enabled: true, time: "20:00", customMessage: "" };
+      const savedHabitsMap = new Map<string, { enabled: boolean; time: string; customMessage: string }>();
 
       const savedPreferencesStr = localStorage.getItem("innerbuild_notification_preferences");
 
       if (savedPreferencesStr) {
         try {
           const parsed = JSON.parse(savedPreferencesStr);
-          if (parsed.detox) loadedDetox = parsed.detox;
-          if (parsed.evening) loadedEvening = parsed.evening;
-          if (parsed.dailyPlanning) loadedDailyPlanning = parsed.dailyPlanning;
-          if (parsed.renewal) loadedRenewal = parsed.renewal;
+          if (parsed.detox) loadedDetox = { customMessage: "", ...parsed.detox };
+          if (parsed.evening) loadedEvening = { customMessage: "", ...parsed.evening };
+          if (parsed.dailyPlanning) loadedDailyPlanning = { customMessage: "", ...parsed.dailyPlanning };
+          if (parsed.renewal) loadedRenewal = { customMessage: "", ...parsed.renewal };
           if (parsed.habits && Array.isArray(parsed.habits)) {
-            parsed.habits.forEach((h: { id: string; enabled?: boolean; time?: string }) => {
-              savedHabitsMap.set(h.id, { enabled: h.enabled ?? true, time: h.time ?? "08:30" });
+            parsed.habits.forEach((h: { id: string; enabled?: boolean; time?: string; customMessage?: string }) => {
+              savedHabitsMap.set(h.id, {
+                enabled: h.enabled ?? true,
+                time: h.time ?? "08:30",
+                customMessage: h.customMessage ?? "",
+              });
             });
           }
         } catch (e) {
@@ -198,7 +249,6 @@ export default function NotificationSettings() {
       setDailyPlanningConfig(loadedDailyPlanning);
       setRenewalConfig(loadedRenewal);
 
-      // 5. Sync habits list: ONLY include habits that are currently ACTIVE!
       const syncedHabits: HabitNotificationConfig[] = activeHabits.map((h, idx) => {
         const saved = savedHabitsMap.get(h.id);
         return {
@@ -206,12 +256,12 @@ export default function NotificationSettings() {
           rawTitle: h.title,
           enabled: saved ? saved.enabled : true,
           time: saved ? saved.time : idx % 2 === 0 ? "08:30" : "20:00",
+          customMessage: saved ? saved.customMessage : "",
         };
       });
 
       setHabitConfigs(syncedHabits);
 
-      // Auto-persist synced state immediately so defaults work without requiring manual save
       persistPreferencesToStorage(
         loadedDetox,
         loadedEvening,
@@ -222,16 +272,9 @@ export default function NotificationSettings() {
         activeJourneyStatus
       );
 
-      // 6. Record initial snapshot for dirty state check
-      const snapshot = JSON.stringify({
-        detox: loadedDetox,
-        evening: loadedEvening,
-        dailyPlanning: loadedDailyPlanning,
-        renewal: loadedRenewal,
-        habits: syncedHabits.map((h) => ({ id: h.id, enabled: h.enabled, time: h.time })),
-      });
-
-      setInitialSnapshot(snapshot);
+      setInitialSnapshot(
+        buildSnapshot(loadedDetox, loadedEvening, loadedDailyPlanning, loadedRenewal, syncedHabits)
+      );
       setIsDirty(false);
     } catch (err) {
       console.error("Error fetching user data for notification settings:", err);
@@ -242,13 +285,13 @@ export default function NotificationSettings() {
   useEffect(() => {
     if (!initialSnapshot) return;
 
-    const currentSnapshot = JSON.stringify({
-      detox: detoxConfig,
-      evening: eveningConfig,
-      dailyPlanning: dailyPlanningConfig,
-      renewal: renewalConfig,
-      habits: habitConfigs.map((h) => ({ id: h.id, enabled: h.enabled, time: h.time })),
-    });
+    const currentSnapshot = buildSnapshot(
+      detoxConfig,
+      eveningConfig,
+      dailyPlanningConfig,
+      renewalConfig,
+      habitConfigs
+    );
 
     const dirty = currentSnapshot !== initialSnapshot;
     setIsDirty(dirty);
@@ -343,13 +386,13 @@ export default function NotificationSettings() {
       hasActiveRenewalJourney
     );
 
-    const newSnapshot = JSON.stringify({
-      detox: detoxConfig,
-      evening: eveningConfig,
-      dailyPlanning: dailyPlanningConfig,
-      renewal: renewalConfig,
-      habits: habitConfigs.map((h) => ({ id: h.id, enabled: h.enabled, time: h.time })),
-    });
+    const newSnapshot = buildSnapshot(
+      detoxConfig,
+      eveningConfig,
+      dailyPlanningConfig,
+      renewalConfig,
+      habitConfigs
+    );
 
     setTimeout(() => {
       setSaving(false);
@@ -406,6 +449,104 @@ export default function NotificationSettings() {
     }
   };
 
+  const renderTimeInput = (value: string, onChange: (v: string) => void, disabled = false) => (
+    <div
+      className={`inline-flex items-center rounded-xl border border-border/80 dark:border-white/15 bg-muted/70 dark:bg-[#0f1419] px-2.5 py-1.5 transition-opacity ${
+        disabled ? "opacity-45" : ""
+      }`}
+    >
+      <input
+        type="time"
+        value={value}
+        disabled={disabled}
+        style={{ colorScheme: isDark ? "dark" : "light" }}
+        onChange={(e) => onChange(e.target.value)}
+        className="bg-transparent border-none outline-none text-xs font-mono font-bold text-foreground w-[92px] text-center cursor-pointer disabled:cursor-not-allowed"
+      />
+    </div>
+  );
+
+  const renderCustomMessageEditor = ({
+    value,
+    defaultText,
+    onChange,
+    onTest,
+    testKey,
+    accentClass = "text-primary",
+    disabled = false,
+  }: {
+    value: string;
+    defaultText: string;
+    onChange: (next: string) => void;
+    onTest: () => void;
+    testKey: string;
+    accentClass?: string;
+    disabled?: boolean;
+  }) => {
+    const isCustomized = value.trim().length > 0;
+    const isTesting = testingNotification === testKey;
+
+    return (
+      <div className="space-y-2 rounded-xl bg-muted/40 dark:bg-muted/25 border border-border/40 p-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <Pencil className="h-3 w-3 shrink-0" />
+            {t("notifications_settings.notification_text", "Testo Notifica")}
+          </span>
+          <div className="flex items-center gap-2.5 shrink-0">
+            {isCustomized && (
+              <button
+                type="button"
+                onClick={() => onChange("")}
+                className="text-muted-foreground hover:text-foreground text-[11px] font-medium flex items-center gap-1 transition-colors"
+                title={t("common.reset", "Ripristina predefinito")}
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>{t("common.reset", "Reset")}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={isTesting}
+              onClick={onTest}
+              className={`${accentClass} hover:underline text-[11px] font-bold flex items-center gap-1 shrink-0 disabled:opacity-50`}
+            >
+              <Send className="h-3 w-3" />
+              <span>{t("notifications_settings.test", "Prova")}</span>
+            </button>
+          </div>
+        </div>
+
+        <Input
+          dir="ltr"
+          type="text"
+          disabled={disabled}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={defaultText}
+          className="h-9 rounded-lg text-xs bg-background border-border/60 placeholder:text-muted-foreground/70 placeholder:italic"
+        />
+      </div>
+    );
+  };
+
+  const defaultDetoxTemplate = t(
+    "notifications_settings.templates.detox",
+    "Non dimenticare il tuo check-in Detox di oggi. Come sta andando la tua sfida?"
+  );
+  const defaultEveningTemplate = t(
+    "notifications_settings.templates.evening",
+    "Prenditi un momento per riflettere sulla tua giornata. Scrivi la tua gratitudine quotidiana."
+  );
+  const defaultDailyPlanningTemplate = t(
+    "notifications_settings.templates.daily_planning",
+    "Dai un'occhiata alla tua lista di cose da fare. Qual è il tuo obiettivo principale per oggi?"
+  );
+  const defaultRenewalTemplate = t(
+    "notifications_settings.templates.renewal",
+    "Il tuo programma The Renewal ha un nuovo step. Fai il check-in per vedere i progressi."
+  );
+
   return (
     <div className="min-h-screen pb-app-main bg-[#F8FAFC] dark:bg-[#0f1419] text-foreground relative overflow-x-hidden">
       {/* Background ambient blur circles matching dark mode */}
@@ -414,19 +555,19 @@ export default function NotificationSettings() {
 
       {/* Header */}
       <header className="sticky top-0 safe-area-header z-50 bg-background/95 backdrop-blur-md border-b border-border/50">
-        <div className="max-w-lg mx-auto w-full px-4 py-3 flex items-center justify-between">
+        <div className="max-w-lg mx-auto w-full px-4 py-3 flex items-center justify-between gap-2">
           <button
             onClick={() => navigate(-1)}
-            className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-card border border-border/50 text-foreground transition-colors"
+            className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-card border border-border/50 text-foreground transition-colors shrink-0"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
 
-          <div className="text-center">
-            <h1 className="text-base font-extrabold text-foreground tracking-tight">
+          <div className="text-center min-w-0">
+            <h1 className="text-base font-extrabold text-foreground tracking-tight truncate">
               {t("notifications_settings.title", "Impostazioni Notifiche")}
             </h1>
-            <p className="text-[10px] text-muted-foreground font-medium">
+            <p className="text-[10px] text-muted-foreground font-medium truncate">
               {t("notifications_settings.subtitle", "Controllo granulare promemoria PWA")}
             </p>
           </div>
@@ -435,7 +576,7 @@ export default function NotificationSettings() {
             size="sm"
             onClick={handleSaveSettings}
             disabled={!isDirty || saving}
-            className={`h-8 rounded-full text-xs font-semibold px-3.5 transition-all ${
+            className={`h-8 rounded-full text-xs font-semibold px-3.5 transition-all shrink-0 ${
               isDirty && !saving
                 ? "bg-primary text-primary-foreground hover:bg-primary/90 shadow-soft cursor-pointer opacity-100"
                 : "bg-muted text-muted-foreground opacity-40 cursor-not-allowed pointer-events-none"
@@ -451,17 +592,17 @@ export default function NotificationSettings() {
         {/* Permission Banner Card */}
         <section className="rounded-2xl border border-border/60 dark:border-white/5 bg-card dark:bg-[#1a212e]/80 p-4 shadow-elevated card-elevated">
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <div
                 className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
                   permissionStatus === "granted"
-                    ? "bg-emerald-500/20 text-emerald-400"
-                    : "bg-amber-500/20 text-amber-400"
+                    ? "bg-emerald-500/20 text-emerald-500 dark:text-emerald-400"
+                    : "bg-amber-500/20 text-amber-500 dark:text-amber-400"
                 }`}
               >
                 {permissionStatus === "granted" ? <BellRing className="h-5 w-5" /> : <Bell className="h-5 w-5" />}
               </div>
-              <div>
+              <div className="min-w-0">
                 <h3 className="text-sm font-bold text-foreground">
                   {t("notifications_settings.web_push_status", "Stato Notifiche Web Push")}
                 </h3>
@@ -479,14 +620,14 @@ export default function NotificationSettings() {
               <Button
                 size="sm"
                 onClick={handleRequestPermission}
-                className="rounded-xl bg-primary text-primary-foreground text-xs font-semibold px-3"
+                className="rounded-xl bg-primary text-primary-foreground text-xs font-semibold px-3 shrink-0"
               >
                 {t("notifications_settings.activate", "Attiva")}
               </Button>
             )}
 
             {permissionStatus === "granted" && (
-              <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 text-[10px] font-extrabold flex items-center gap-1 shrink-0">
+              <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 text-[10px] font-extrabold flex items-center gap-1 shrink-0">
                 <CheckCircle2 className="h-3 w-3" /> {t("notifications_settings.active", "Attivo")}
               </span>
             )}
@@ -504,14 +645,14 @@ export default function NotificationSettings() {
                 <h2 className="text-sm font-extrabold text-foreground">
                   {t("notifications_settings.habits_title", "Promemoria Abitudini")}
                 </h2>
-                <p className="text-[10px] text-muted-foreground">
-                  {t("notifications_settings.habits_desc", "Orario personalizzato per ogni abitudine attiva")}
+                <p className="text-[11px] text-muted-foreground">
+                  {t("notifications_settings.habits_desc", "Orario e testo personalizzabili per ogni abitudine")}
                 </p>
               </div>
             </div>
           </div>
 
-          <div className="space-y-2.5 pt-1">
+          <div className="space-y-3 pt-1">
             {habitConfigs.length > 0 ? (
               habitConfigs.map((habit) => {
                 const localizedTitle = localizeSuggestedHabitTitle(t, habit.rawTitle);
@@ -520,63 +661,59 @@ export default function NotificationSettings() {
                   `È ora di ${localizedTitle}. Bastano pochi minuti per costruire costanza!`,
                   { title: localizedTitle }
                 );
+                const effectiveBody = habit.customMessage?.trim() || habitTemplate;
 
                 return (
                   <div
                     key={habit.id}
-                    className="p-3 rounded-xl bg-background/60 dark:bg-[#0f1419]/60 border border-border/50 dark:border-white/5 flex flex-col gap-2 transition-all"
+                    className="p-3.5 rounded-xl bg-background/80 dark:bg-[#0f1419]/60 border border-border/60 dark:border-white/10 flex flex-col gap-3 transition-all"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-foreground truncate min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="text-sm font-bold text-foreground leading-snug break-words min-w-0 flex-1">
                         {localizedTitle}
                       </span>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        {/* UNCLIPPED Time Picker Box with style colorScheme: dark */}
-                        <div className="flex items-center gap-1.5 bg-[#0f1419] dark:bg-[#0f1419] border border-border/80 dark:border-white/15 px-2.5 py-1 rounded-xl text-xs font-mono font-extrabold text-foreground shadow-inner min-w-[110px]">
-                          <Clock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                          <input
-                            type="time"
-                            value={habit.time}
-                            disabled={!habit.enabled}
-                            style={{ colorScheme: "dark" }}
-                            onChange={(e) =>
-                              setHabitConfigs((prev) =>
-                                prev.map((h) => (h.id === habit.id ? { ...h, time: e.target.value } : h))
-                              )
-                            }
-                            className="bg-transparent border-none outline-none text-xs w-full text-center font-mono font-bold text-foreground disabled:opacity-40"
-                          />
-                        </div>
-
-                        {/* Toggle Switch */}
-                        <Switch
-                          checked={habit.enabled}
-                          onCheckedChange={(checked) =>
-                            setHabitConfigs((prev) =>
-                              prev.map((h) => (h.id === habit.id ? { ...h, enabled: checked } : h))
-                            )
-                          }
-                        />
-                      </div>
-                    </div>
-
-                    {/* Notification Copy Preview */}
-                    <div className="flex items-center justify-between text-[10.5px] text-muted-foreground bg-muted/30 p-2 rounded-lg gap-2">
-                      <span className="italic truncate">"{habitTemplate}"</span>
-                      <button
-                        onClick={() =>
-                          handleTestNotification(
-                            `Habit-${habit.id}`,
-                            `Promemoria: ${localizedTitle}`,
-                            habitTemplate
+                      <Switch
+                        className="shrink-0 mt-0.5"
+                        checked={habit.enabled}
+                        onCheckedChange={(checked) =>
+                          setHabitConfigs((prev) =>
+                            prev.map((h) => (h.id === habit.id ? { ...h, enabled: checked } : h))
                           )
                         }
-                        className="text-primary hover:underline text-[10px] font-bold shrink-0 flex items-center gap-1"
-                      >
-                        <Send className="h-2.5 w-2.5" /> {t("notifications_settings.test", "Prova")}
-                      </button>
+                      />
                     </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {t("notifications_settings.notification_time", "Orario Notifica")}
+                      </span>
+                      {renderTimeInput(
+                        habit.time,
+                        (val) =>
+                          setHabitConfigs((prev) =>
+                            prev.map((h) => (h.id === habit.id ? { ...h, time: val } : h))
+                          ),
+                        !habit.enabled
+                      )}
+                    </div>
+
+                    {renderCustomMessageEditor({
+                      value: habit.customMessage || "",
+                      defaultText: habitTemplate,
+                      disabled: !habit.enabled,
+                      testKey: `Habit-${habit.id}`,
+                      onChange: (next) =>
+                        setHabitConfigs((prev) =>
+                          prev.map((h) => (h.id === habit.id ? { ...h, customMessage: next } : h))
+                        ),
+                      onTest: () =>
+                        handleTestNotification(
+                          `Habit-${habit.id}`,
+                          `Promemoria: ${localizedTitle}`,
+                          effectiveBody
+                        ),
+                    })}
                   </div>
                 );
               })
@@ -588,70 +725,54 @@ export default function NotificationSettings() {
           </div>
         </section>
 
-        {/* SECTION 2: DETOX CHALLENGES - ONLY SHOWN IF USER HAS ACTIVE DETOX CHALLENGES */}
+        {/* SECTION 2: DETOX CHALLENGES */}
         {hasActiveDetoxChallenges && (
           <section className="rounded-2xl border border-border/60 dark:border-white/5 bg-card dark:bg-[#1a212e]/80 p-4 space-y-3 shadow-elevated">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-[#4b9b75]/20 text-[#4b9b75]">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="p-2 rounded-xl bg-[#4b9b75]/20 text-[#4b9b75] shrink-0">
                   <Flame className="h-5 w-5" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="text-sm font-extrabold text-foreground">
                     {t("notifications_settings.detox_title", "Check-in Sfide Detox")}
                   </h2>
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-[11px] text-muted-foreground">
                     {t("notifications_settings.detox_desc", "Verifica del progresso quotidiano detox")}
                   </p>
                 </div>
               </div>
 
               <Switch
+                className="shrink-0"
                 checked={detoxConfig.enabled}
                 onCheckedChange={(checked) => setDetoxConfig((prev) => ({ ...prev, enabled: checked }))}
               />
             </div>
 
             {detoxConfig.enabled && (
-              <div className="pt-2 border-t border-border/40 space-y-2.5">
-                <div className="flex items-center justify-between">
+              <div className="pt-2.5 border-t border-border/40 space-y-3">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-foreground">
                     {t("notifications_settings.notification_time", "Orario Notifica")}
                   </span>
-                  <div className="flex items-center gap-1.5 bg-[#0f1419] dark:bg-[#0f1419] border border-border/80 dark:border-white/15 px-2.5 py-1 rounded-xl text-xs font-mono font-extrabold text-foreground shadow-inner min-w-[110px]">
-                    <Clock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                    <input
-                      type="time"
-                      value={detoxConfig.time}
-                      style={{ colorScheme: "dark" }}
-                      onChange={(e) => setDetoxConfig((prev) => ({ ...prev, time: e.target.value }))}
-                      className="bg-transparent border-none outline-none text-xs w-full text-center font-mono font-bold text-foreground"
-                    />
-                  </div>
+                  {renderTimeInput(detoxConfig.time, (val) =>
+                    setDetoxConfig((prev) => ({ ...prev, time: val }))
+                  )}
                 </div>
 
-                <div className="p-2.5 rounded-xl bg-muted/30 text-[11px] text-muted-foreground space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-foreground text-[10px] uppercase tracking-wider">
-                      {t("notifications_settings.notification_text", "Testo Notifica")}
-                    </span>
-                    <button
-                      onClick={() =>
-                        handleTestNotification(
-                          "detox",
-                          t("notifications_settings.detox_title", "Check-in Sfida Detox"),
-                          t("notifications_settings.templates.detox", "Non dimenticare il tuo check-in Detox di oggi. Come sta andando la tua sfida?")
-                        )
-                      }
-                      className="text-primary hover:underline text-[10px] font-bold flex items-center gap-1"
-                    >
-                      <Send className="h-2.5 w-2.5" /> {t("notifications_settings.test_notification", "Prova Notifica")}
-                    </button>
-                  </div>
-                  <p className="italic">
-                    "{t("notifications_settings.templates.detox", "Non dimenticare il tuo check-in Detox di oggi. Come sta andando la tua sfida?")}"
-                  </p>
-                </div>
+                {renderCustomMessageEditor({
+                  value: detoxConfig.customMessage || "",
+                  defaultText: defaultDetoxTemplate,
+                  testKey: "detox",
+                  onChange: (next) => setDetoxConfig((prev) => ({ ...prev, customMessage: next })),
+                  onTest: () =>
+                    handleTestNotification(
+                      "detox",
+                      t("notifications_settings.detox_title", "Check-in Sfida Detox"),
+                      detoxConfig.customMessage?.trim() || defaultDetoxTemplate
+                    ),
+                })}
               </div>
             )}
           </section>
@@ -659,202 +780,157 @@ export default function NotificationSettings() {
 
         {/* SECTION 3: EVENING REFLECTION */}
         <section className="rounded-2xl border border-border/60 dark:border-white/5 bg-card dark:bg-[#1a212e]/80 p-4 space-y-3 shadow-elevated">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-[#C377D7]/20 text-[#C377D7]">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="p-2 rounded-xl bg-[#C377D7]/20 text-[#C377D7] shrink-0">
                 <Moon className="h-5 w-5" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-sm font-extrabold text-foreground">
                   {t("notifications_settings.evening_title", "Riflessione Serale")}
                 </h2>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-[11px] text-muted-foreground">
                   {t("notifications_settings.evening_desc", "Check-in serale dell'umore e gratitudine")}
                 </p>
               </div>
             </div>
 
             <Switch
+              className="shrink-0"
               checked={eveningConfig.enabled}
               onCheckedChange={(checked) => setEveningConfig((prev) => ({ ...prev, enabled: checked }))}
             />
           </div>
 
           {eveningConfig.enabled && (
-            <div className="pt-2 border-t border-border/40 space-y-2.5">
-              <div className="flex items-center justify-between">
+            <div className="pt-2.5 border-t border-border/40 space-y-3">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-foreground">
                   {t("notifications_settings.notification_time", "Orario Notifica")}
                 </span>
-                <div className="flex items-center gap-1.5 bg-[#0f1419] dark:bg-[#0f1419] border border-border/80 dark:border-white/15 px-2.5 py-1 rounded-xl text-xs font-mono font-extrabold text-foreground shadow-inner min-w-[110px]">
-                  <Clock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                  <input
-                    type="time"
-                    value={eveningConfig.time}
-                    style={{ colorScheme: "dark" }}
-                    onChange={(e) => setEveningConfig((prev) => ({ ...prev, time: e.target.value }))}
-                    className="bg-transparent border-none outline-none text-xs w-full text-center font-mono font-bold text-foreground"
-                  />
-                </div>
+                {renderTimeInput(eveningConfig.time, (val) =>
+                  setEveningConfig((prev) => ({ ...prev, time: val }))
+                )}
               </div>
 
-              <div className="p-2.5 rounded-xl bg-muted/30 text-[11px] text-muted-foreground space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-foreground text-[10px] uppercase tracking-wider">
-                    {t("notifications_settings.notification_text", "Testo Notifica")}
-                  </span>
-                  <button
-                    onClick={() =>
-                      handleTestNotification(
-                        "evening",
-                        t("notifications_settings.evening_title", "Riflessione Serale"),
-                        t("notifications_settings.templates.evening", "Prenditi un momento per riflettere sulla tua giornata. Scrivi la tua gratitudine quotidiana.")
-                      )
-                    }
-                    className="text-[#C377D7] hover:underline text-[10px] font-bold flex items-center gap-1"
-                  >
-                    <Send className="h-2.5 w-2.5" /> {t("notifications_settings.test_notification", "Prova Notifica")}
-                  </button>
-                </div>
-                <p className="italic">
-                  "{t("notifications_settings.templates.evening", "Prenditi un momento per riflettere sulla tua giornata. Scrivi la tua gratitudine quotidiana.")}"
-                </p>
-              </div>
+              {renderCustomMessageEditor({
+                value: eveningConfig.customMessage || "",
+                defaultText: defaultEveningTemplate,
+                testKey: "evening",
+                accentClass: "text-[#9B5BDB] dark:text-[#C377D7]",
+                onChange: (next) => setEveningConfig((prev) => ({ ...prev, customMessage: next })),
+                onTest: () =>
+                  handleTestNotification(
+                    "evening",
+                    t("notifications_settings.evening_title", "Riflessione Serale"),
+                    eveningConfig.customMessage?.trim() || defaultEveningTemplate
+                  ),
+              })}
             </div>
           )}
         </section>
 
         {/* SECTION 4: DAILY PLANNING */}
         <section className="rounded-2xl border border-border/60 dark:border-white/5 bg-card dark:bg-[#1a212e]/80 p-4 space-y-3 shadow-elevated">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-[#4b9b75]/20 text-[#4b9b75]">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="p-2 rounded-xl bg-[#4b9b75]/20 text-[#4b9b75] shrink-0">
                 <Calendar className="h-5 w-5" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-sm font-extrabold text-foreground">
                   {t("notifications_settings.daily_planning_title", "Pianificazione Giornaliera")}
                 </h2>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-[11px] text-muted-foreground">
                   {t("notifications_settings.daily_planning_desc", "Promemoria mattutino per la lista To-Do")}
                 </p>
               </div>
             </div>
 
             <Switch
+              className="shrink-0"
               checked={dailyPlanningConfig.enabled}
               onCheckedChange={(checked) => setDailyPlanningConfig((prev) => ({ ...prev, enabled: checked }))}
             />
           </div>
 
           {dailyPlanningConfig.enabled && (
-            <div className="pt-2 border-t border-border/40 space-y-2.5">
-              <div className="flex items-center justify-between">
+            <div className="pt-2.5 border-t border-border/40 space-y-3">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-foreground">
                   {t("notifications_settings.notification_time", "Orario Notifica")}
                 </span>
-                <div className="flex items-center gap-1.5 bg-[#0f1419] dark:bg-[#0f1419] border border-border/80 dark:border-white/15 px-2.5 py-1 rounded-xl text-xs font-mono font-extrabold text-foreground shadow-inner min-w-[110px]">
-                  <Clock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                  <input
-                    type="time"
-                    value={dailyPlanningConfig.time}
-                    style={{ colorScheme: "dark" }}
-                    onChange={(e) => setDailyPlanningConfig((prev) => ({ ...prev, time: e.target.value }))}
-                    className="bg-transparent border-none outline-none text-xs w-full text-center font-mono font-bold text-foreground"
-                  />
-                </div>
+                {renderTimeInput(dailyPlanningConfig.time, (val) =>
+                  setDailyPlanningConfig((prev) => ({ ...prev, time: val }))
+                )}
               </div>
 
-              <div className="p-2.5 rounded-xl bg-muted/30 text-[11px] text-muted-foreground space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-foreground text-[10px] uppercase tracking-wider">
-                    {t("notifications_settings.notification_text", "Testo Notifica")}
-                  </span>
-                  <button
-                    onClick={() =>
-                      handleTestNotification(
-                        "dailyPlanning",
-                        t("notifications_settings.daily_planning_title", "Pianificazione Giornaliera"),
-                        t("notifications_settings.templates.daily_planning", "Dai un'occhiata alla tua lista di cose da fare. Qual è il tuo obiettivo principale per oggi?")
-                      )
-                    }
-                    className="text-[#4b9b75] hover:underline text-[10px] font-bold flex items-center gap-1"
-                  >
-                    <Send className="h-2.5 w-2.5" /> {t("notifications_settings.test_notification", "Prova Notifica")}
-                  </button>
-                </div>
-                <p className="italic">
-                  "{t("notifications_settings.templates.daily_planning", "Dai un'occhiata alla tua lista di cose da fare. Qual è il tuo obiettivo principale per oggi?")}"
-                </p>
-              </div>
+              {renderCustomMessageEditor({
+                value: dailyPlanningConfig.customMessage || "",
+                defaultText: defaultDailyPlanningTemplate,
+                testKey: "dailyPlanning",
+                accentClass: "text-[#4b9b75]",
+                onChange: (next) => setDailyPlanningConfig((prev) => ({ ...prev, customMessage: next })),
+                onTest: () =>
+                  handleTestNotification(
+                    "dailyPlanning",
+                    t("notifications_settings.daily_planning_title", "Pianificazione Giornaliera"),
+                    dailyPlanningConfig.customMessage?.trim() || defaultDailyPlanningTemplate
+                  ),
+              })}
             </div>
           )}
         </section>
 
-        {/* SECTION 5: THE RENEWAL PROGRAM - ONLY SHOWN IF USER HAS ACTIVE RECOVERY JOURNEY */}
+        {/* SECTION 5: THE RENEWAL PROGRAM */}
         {hasActiveRenewalJourney && (
           <section className="rounded-2xl border border-border/60 dark:border-white/5 bg-card dark:bg-[#1a212e]/80 p-4 space-y-3 shadow-elevated">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-[#4D87D9]/20 text-[#4D87D9]">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="p-2 rounded-xl bg-[#4D87D9]/20 text-[#4D87D9] shrink-0">
                   <Shield className="h-5 w-5" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="text-sm font-extrabold text-foreground">
                     {t("notifications_settings.renewal_title", "Programma The Renewal")}
                   </h2>
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-[11px] text-muted-foreground">
                     {t("notifications_settings.renewal_desc", "Progresso e check-in di recovery")}
                   </p>
                 </div>
               </div>
 
               <Switch
+                className="shrink-0"
                 checked={renewalConfig.enabled}
                 onCheckedChange={(checked) => setRenewalConfig((prev) => ({ ...prev, enabled: checked }))}
               />
             </div>
 
             {renewalConfig.enabled && (
-              <div className="pt-2 border-t border-border/40 space-y-2.5">
-                <div className="flex items-center justify-between">
+              <div className="pt-2.5 border-t border-border/40 space-y-3">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-foreground">
                     {t("notifications_settings.notification_time", "Orario Notifica")}
                   </span>
-                  <div className="flex items-center gap-1.5 bg-[#0f1419] dark:bg-[#0f1419] border border-border/80 dark:border-white/15 px-2.5 py-1 rounded-xl text-xs font-mono font-extrabold text-foreground shadow-inner min-w-[110px]">
-                    <Clock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                    <input
-                      type="time"
-                      value={renewalConfig.time}
-                      style={{ colorScheme: "dark" }}
-                      onChange={(e) => setRenewalConfig((prev) => ({ ...prev, time: e.target.value }))}
-                      className="bg-transparent border-none outline-none text-xs w-full text-center font-mono font-bold text-foreground"
-                    />
-                  </div>
+                  {renderTimeInput(renewalConfig.time, (val) =>
+                    setRenewalConfig((prev) => ({ ...prev, time: val }))
+                  )}
                 </div>
 
-                <div className="p-2.5 rounded-xl bg-muted/30 text-[11px] text-muted-foreground space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-foreground text-[10px] uppercase tracking-wider">
-                      {t("notifications_settings.notification_text", "Testo Notifica")}
-                    </span>
-                    <button
-                      onClick={() =>
-                        handleTestNotification(
-                          "renewal",
-                          t("notifications_settings.renewal_title", "The Renewal Program"),
-                          t("notifications_settings.templates.renewal", "Il tuo programma The Renewal ha un nuovo step. Fai il check-in per vedere i progressi.")
-                        )
-                      }
-                      className="text-[#4D87D9] hover:underline text-[10px] font-bold flex items-center gap-1"
-                    >
-                      <Send className="h-2.5 w-2.5" /> {t("notifications_settings.test_notification", "Prova Notifica")}
-                    </button>
-                  </div>
-                  <p className="italic">
-                    "{t("notifications_settings.templates.renewal", "Il tuo programma The Renewal ha un nuovo step. Fai il check-in per vedere i progressi.")}"
-                  </p>
-                </div>
+                {renderCustomMessageEditor({
+                  value: renewalConfig.customMessage || "",
+                  defaultText: defaultRenewalTemplate,
+                  testKey: "renewal",
+                  accentClass: "text-[#4D87D9]",
+                  onChange: (next) => setRenewalConfig((prev) => ({ ...prev, customMessage: next })),
+                  onTest: () =>
+                    handleTestNotification(
+                      "renewal",
+                      t("notifications_settings.renewal_title", "The Renewal Program"),
+                      renewalConfig.customMessage?.trim() || defaultRenewalTemplate
+                    ),
+                })}
               </div>
             )}
           </section>

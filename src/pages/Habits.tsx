@@ -53,12 +53,12 @@ export default function Habits() {
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
 
   useEffect(() => {
-    if (user) fetchHabits();
+    if (user) fetchHabits(false);
   }, [user]);
 
-  const fetchHabits = async () => {
+  const fetchHabits = async (silent = false) => {
     if (!user) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const today = new Date().toISOString().split("T")[0];
       const startOfWeek = new Date();
@@ -80,7 +80,7 @@ export default function Habits() {
       if (habitsData) {
         for (const habit of habitsData) {
           let streak = 0;
-          let checkDate = new Date();
+          const checkDate = new Date();
           for (let i = 0; i < 30; i++) {
             const dateStr = checkDate.toISOString().split("T")[0];
             const hasLog = weeklyLogs?.some(l => l.habit_id === habit.id && l.completed_at === dateStr);
@@ -101,7 +101,82 @@ export default function Habits() {
       console.error("Error fetching habits:", error);
       toast({ title: t("common.error"), description: t("habits.failed_load"), variant: "destructive" });
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
+    }
+  };
+
+  const handleToggleHabit = async (habitId: string) => {
+    if (!user) return;
+    const target = habits.find((h) => h.id === habitId);
+    if (!target) return;
+
+    const wasCompleted = Boolean(target.completed_today);
+    const nextCompleted = !wasCompleted;
+    const today = new Date().toISOString().split("T")[0];
+
+    // Optimistically update the single card in place without reloading the page
+    setHabits((prev) =>
+      prev.map((h) => {
+        if (h.id !== habitId) return h;
+        const delta = nextCompleted ? 1 : -1;
+        return {
+          ...h,
+          completed_today: nextCompleted,
+          weeklyProgress: Math.max(0, (h.weeklyProgress || 0) + delta),
+          streak: Math.max(0, (h.streak || 0) + delta),
+        };
+      })
+    );
+
+    try {
+      if (wasCompleted) {
+        const { error } = await supabase
+          .from("habit_logs")
+          .delete()
+          .eq("habit_id", habitId)
+          .eq("user_id", user.id)
+          .eq("completed_at", today);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from("habit_logs").insert({
+          habit_id: habitId,
+          user_id: user.id,
+          completed_at: today,
+        });
+        if (error) throw error;
+      }
+    } catch (error) {
+      // Roll back optimistic state on error
+      setHabits((prev) =>
+        prev.map((h) => (h.id === habitId ? target : h))
+      );
+      toast({
+        title: t("common.error"),
+        description: t("dashboard.failed_update_habit"),
+        variant: "destructive",
+      });
+    }
+  };
+
+  const handleDeleteHabit = async (habitId: string) => {
+    if (!user) return;
+    const previous = habits;
+    setHabits((prev) => prev.filter((h) => h.id !== habitId));
+
+    try {
+      const { error } = await supabase.from("habits").delete().eq("id", habitId);
+      if (error) throw error;
+      toast({
+        title: t("habit_card.habit_deleted"),
+        description: t("habit_card.habit_removed"),
+      });
+    } catch {
+      setHabits(previous);
+      toast({
+        title: t("common.error"),
+        description: t("dashboard.failed_update_habit"),
+        variant: "destructive",
+      });
     }
   };
 
@@ -203,17 +278,24 @@ export default function Habits() {
             </div>
           ) : (
             filteredHabits.map((habit) => (
-              <HabitProgressCard key={habit.id} habit={habit} onUpdate={fetchHabits} onEdit={(h) => setEditingHabit(h)} />
+              <HabitProgressCard
+                key={habit.id}
+                habit={habit}
+                onToggle={handleToggleHabit}
+                onDelete={handleDeleteHabit}
+                onUpdate={() => fetchHabits(true)}
+                onEdit={(h) => setEditingHabit(h)}
+              />
             ))
           )}
         </div>
       </main>
 
-      <CreateHabitModal open={showCreateModal} onOpenChange={setShowCreateModal} onSuccess={fetchHabits} />
+      <CreateHabitModal open={showCreateModal} onOpenChange={setShowCreateModal} onSuccess={() => fetchHabits(true)} />
       <EditHabitModal 
         open={!!editingHabit} 
         onOpenChange={(open) => !open && setEditingHabit(null)} 
-        onSuccess={fetchHabits} 
+        onSuccess={() => fetchHabits(true)} 
         habitToEdit={editingHabit} 
       />
       <BottomNavigation />

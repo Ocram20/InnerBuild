@@ -102,36 +102,40 @@ export function useNotificationScheduler() {
 
         // 1. Habits
         if (prefs.habits && Array.isArray(prefs.habits)) {
-          prefs.habits.forEach((h: { id: string; rawTitle?: string; enabled: boolean; time: string }) => {
-            if (!h || !h.id || !h.time) return;
-            const habitTitle = h.rawTitle
-              ? localizeSuggestedHabitTitle(t, h.rawTitle)
-              : t("notifications_settings.habits_title", "Abitudine");
-            const body = t(
-              "notifications_settings.templates.habit",
-              `È ora di ${habitTitle}. Bastano pochi minuti per costruire costanza!`,
-              { title: habitTitle }
-            );
-            items.push({
-              key: `habit_${h.id}`,
-              title: `Promemoria: ${habitTitle}`,
-              body,
-              time: h.time,
-              enabled: Boolean(h.enabled),
-              url: "/habits",
-            });
-          });
+          prefs.habits.forEach(
+            (h: { id: string; rawTitle?: string; enabled: boolean; time: string; customMessage?: string }) => {
+              if (!h || !h.id || !h.time) return;
+              const habitTitle = h.rawTitle
+                ? localizeSuggestedHabitTitle(t, h.rawTitle)
+                : t("notifications_settings.habits_title", "Abitudine");
+              const defaultBody = t(
+                "notifications_settings.templates.habit",
+                `È ora di ${habitTitle}. Bastano pochi minuti per costruire costanza!`,
+                { title: habitTitle }
+              );
+              const body = h.customMessage?.trim() || defaultBody;
+              items.push({
+                key: `habit_${h.id}`,
+                title: `Promemoria: ${habitTitle}`,
+                body,
+                time: h.time,
+                enabled: Boolean(h.enabled),
+                url: "/habits",
+              });
+            }
+          );
         }
 
         // 2. Detox Challenges
         if (prefs.detox?.time && prefs.hasActiveDetoxChallenges) {
+          const defaultDetoxBody = t(
+            "notifications_settings.templates.detox",
+            "Non dimenticare il tuo check-in Detox di oggi. Come sta andando la tua sfida?"
+          );
           items.push({
             key: "detox",
             title: t("notifications_settings.detox_title", "Check-in Sfida Detox"),
-            body: t(
-              "notifications_settings.templates.detox",
-              "Non dimenticare il tuo check-in Detox di oggi. Come sta andando la tua sfida?"
-            ),
+            body: prefs.detox.customMessage?.trim() || defaultDetoxBody,
             time: prefs.detox.time,
             enabled: Boolean(prefs.detox.enabled),
             url: "/challenges",
@@ -140,13 +144,14 @@ export function useNotificationScheduler() {
 
         // 3. Evening Reflection
         if (prefs.evening?.time) {
+          const defaultEveningBody = t(
+            "notifications_settings.templates.evening",
+            "Prenditi un momento per riflettere sulla tua giornata. Scrivi la tua gratitudine quotidiana."
+          );
           items.push({
             key: "evening",
             title: t("notifications_settings.evening_title", "Riflessione Serale"),
-            body: t(
-              "notifications_settings.templates.evening",
-              "Prenditi un momento per riflettere sulla tua giornata. Scrivi la tua gratitudine quotidiana."
-            ),
+            body: prefs.evening.customMessage?.trim() || defaultEveningBody,
             time: prefs.evening.time,
             enabled: Boolean(prefs.evening.enabled),
             url: "/evening-reflection",
@@ -155,13 +160,14 @@ export function useNotificationScheduler() {
 
         // 4. Daily Planning
         if (prefs.dailyPlanning?.time) {
+          const defaultDailyPlanningBody = t(
+            "notifications_settings.templates.daily_planning",
+            "Dai un'occhiata alla tua lista di cose da fare. Qual è il tuo obiettivo principale per oggi?"
+          );
           items.push({
             key: "dailyPlanning",
             title: t("notifications_settings.daily_planning_title", "Pianificazione Giornaliera"),
-            body: t(
-              "notifications_settings.templates.daily_planning",
-              "Dai un'occhiata alla tua lista di cose da fare. Qual è il tuo obiettivo principale per oggi?"
-            ),
+            body: prefs.dailyPlanning.customMessage?.trim() || defaultDailyPlanningBody,
             time: prefs.dailyPlanning.time,
             enabled: Boolean(prefs.dailyPlanning.enabled),
             url: "/daily-planning",
@@ -170,13 +176,14 @@ export function useNotificationScheduler() {
 
         // 5. Renewal Program
         if (prefs.renewal?.time && prefs.hasActiveRenewalJourney) {
+          const defaultRenewalBody = t(
+            "notifications_settings.templates.renewal",
+            "Il tuo programma The Renewal ha un nuovo step. Fai il check-in per vedere i progressi."
+          );
           items.push({
             key: "renewal",
             title: t("notifications_settings.renewal_title", "Programma The Renewal"),
-            body: t(
-              "notifications_settings.templates.renewal",
-              "Il tuo programma The Renewal ha un nuovo step. Fai il check-in per vedere i progressi."
-            ),
+            body: prefs.renewal.customMessage?.trim() || defaultRenewalBody,
             time: prefs.renewal.time,
             enabled: Boolean(prefs.renewal.enabled),
             url: "/the-forge",

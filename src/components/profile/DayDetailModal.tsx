@@ -33,6 +33,7 @@ import {
   Lightbulb,
   ShieldCheck,
   ShieldAlert,
+  Pencil,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { dateFnsLocale } from "@/lib/dateFnsLocale";
@@ -165,6 +166,8 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
 
   // Interactive states for editing
   const [mood, setMood] = useState<string | null>(null);
+  const [showCustomMood, setShowCustomMood] = useState(false);
+  const [customMoodInput, setCustomMoodInput] = useState("");
   const [energyLevel, setEnergyLevel] = useState<number[]>([5]);
   const [checkInDirty, setCheckInDirty] = useState(false);
   const [savingCheckIn, setSavingCheckIn] = useState(false);
@@ -180,12 +183,22 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
 
   const [updatingRecovery, setUpdatingRecovery] = useState(false);
 
+  // Tap-to-expand state for any truncated diary item
+  const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>({});
+  const toggleExpandItem = (key: string) => {
+    setExpandedItems((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
   // Evening reflection interactive state
   const [reflectionId, setReflectionId] = useState<string | undefined>(undefined);
   const [daySummaryTags, setDaySummaryTags] = useState<string[]>([]);
+  const [showCustomDaySummary, setShowCustomDaySummary] = useState(false);
+  const [customDaySummaryInput, setCustomDaySummaryInput] = useState("");
   const [gratefulFor, setGratefulFor] = useState<string[]>([]);
   const [newGratitude, setNewGratitude] = useState("");
   const [lessonsTags, setLessonsTags] = useState<string[]>([]);
+  const [showCustomLesson, setShowCustomLesson] = useState(false);
+  const [customLessonInput, setCustomLessonInput] = useState("");
   const [reflectionDirty, setReflectionDirty] = useState(false);
   const [savingReflection, setSavingReflection] = useState(false);
 
@@ -193,6 +206,7 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
 
   useEffect(() => {
     if (open && user) {
+      setExpandedItems({});
       fetchDayData();
     }
   }, [open, user, dateStr]);
@@ -273,11 +287,22 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
       });
 
       // Initialize Daily Check-in state
+      const presetMoodValues = new Set(MOOD_OPTIONS.map((m) => m.value));
       if (dailyCheckInRes.data) {
-        setMood(dailyCheckInRes.data.mood);
+        const savedMood = dailyCheckInRes.data.mood;
+        setMood(savedMood);
+        if (savedMood && !presetMoodValues.has(savedMood)) {
+          setShowCustomMood(true);
+          setCustomMoodInput(savedMood);
+        } else {
+          setShowCustomMood(false);
+          setCustomMoodInput("");
+        }
         setEnergyLevel([dailyCheckInRes.data.energy_level ?? 5]);
       } else {
         setMood(null);
+        setShowCustomMood(false);
+        setCustomMoodInput("");
         setEnergyLevel([5]);
       }
       setCheckInDirty(false);
@@ -295,6 +320,10 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
         setGratefulFor([]);
         setLessonsTags([]);
       }
+      setShowCustomDaySummary(false);
+      setCustomDaySummaryInput("");
+      setShowCustomLesson(false);
+      setCustomLessonInput("");
       setNewGratitude("");
       setReflectionDirty(false);
 
@@ -709,16 +738,53 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
     setReflectionDirty(true);
   };
 
+  const addCustomReflectionTag = (field: "day_summary" | "lessons_learned") => {
+    const raw = field === "day_summary" ? customDaySummaryInput : customLessonInput;
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    if (field === "day_summary") {
+      if (!daySummaryTags.includes(trimmed)) {
+        setDaySummaryTags((prev) => [...prev, trimmed]);
+        setReflectionDirty(true);
+      }
+      setCustomDaySummaryInput("");
+    } else {
+      if (!lessonsTags.includes(trimmed)) {
+        setLessonsTags((prev) => [...prev, trimmed]);
+        setReflectionDirty(true);
+      }
+      setCustomLessonInput("");
+    }
+  };
+
   const handleSaveReflection = async () => {
     if (!user) return;
     setSavingReflection(true);
 
+    const finalDaySummary =
+      customDaySummaryInput.trim() && !daySummaryTags.includes(customDaySummaryInput.trim())
+        ? [...daySummaryTags, customDaySummaryInput.trim()]
+        : daySummaryTags;
+    const finalLessons =
+      customLessonInput.trim() && !lessonsTags.includes(customLessonInput.trim())
+        ? [...lessonsTags, customLessonInput.trim()]
+        : lessonsTags;
+
+    if (finalDaySummary !== daySummaryTags) {
+      setDaySummaryTags(finalDaySummary);
+      setCustomDaySummaryInput("");
+    }
+    if (finalLessons !== lessonsTags) {
+      setLessonsTags(finalLessons);
+      setCustomLessonInput("");
+    }
+
     const payload = {
       user_id: user.id,
       reflection_date: dateStr,
-      day_summary: JSON.stringify(daySummaryTags),
+      day_summary: JSON.stringify(finalDaySummary),
       grateful_for: gratefulFor,
-      lessons_learned: JSON.stringify(lessonsTags),
+      lessons_learned: JSON.stringify(finalLessons),
       original_language:
         dayData?.dailyReflection?.original_language ||
         i18n.resolvedLanguage ||
@@ -821,7 +887,7 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
         </div>
         {badge}
       </div>
-      <div className="pl-6">
+      <div className="pl-0 sm:pl-6">
         {children}
       </div>
     </section>
@@ -879,12 +945,14 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
                       </p>
                       <div className="flex flex-wrap gap-1.5">
                         {MOOD_OPTIONS.map((opt) => {
-                          const isSelected = mood === opt.value;
+                          const isSelected = mood === opt.value && !showCustomMood;
                           return (
                             <button
                               key={opt.value}
                               type="button"
                               onClick={() => {
+                                setShowCustomMood(false);
+                                setCustomMoodInput("");
                                 setMood(opt.value);
                                 setCheckInDirty(true);
                                 handleSaveDailyCheckIn(opt.value, energyLevel[0]);
@@ -900,7 +968,44 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
                             </button>
                           );
                         })}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowCustomMood(true);
+                            setCheckInDirty(true);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-all flex items-center gap-1.5 ${
+                            showCustomMood
+                              ? "bg-primary/15 text-primary border-primary/50 border-2 shadow-sm"
+                              : "bg-muted/40 border-border/60 hover:bg-muted text-foreground"
+                          }`}
+                        >
+                          <Pencil className="h-3 w-3" />
+                          <span>{t("common.other", "Altro")}</span>
+                        </button>
                       </div>
+
+                      {showCustomMood && (
+                        <div className="flex gap-2 mt-2.5">
+                          <Input
+                            dir="ltr"
+                            placeholder={t("evening_reflection.custom_mood_placeholder", "Scrivi come ti sei sentito...")}
+                            value={customMoodInput}
+                            onChange={(e) => {
+                              setCustomMoodInput(e.target.value);
+                              setMood(e.target.value.trim() || null);
+                              setCheckInDirty(true);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && customMoodInput.trim()) {
+                                e.preventDefault();
+                                handleSaveDailyCheckIn(customMoodInput.trim(), energyLevel[0]);
+                              }
+                            }}
+                            className="h-9 text-xs flex-1"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <div>
@@ -926,10 +1031,15 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
                       />
                     </div>
 
-                    {checkInDirty && mood && (
+                    {checkInDirty && (showCustomMood ? customMoodInput.trim().length > 0 : !!mood) && (
                       <Button
                         size="sm"
-                        onClick={() => handleSaveDailyCheckIn()}
+                        onClick={() =>
+                          handleSaveDailyCheckIn(
+                            showCustomMood ? customMoodInput.trim() : mood || undefined,
+                            energyLevel[0]
+                          )
+                        }
                         disabled={savingCheckIn}
                         className="h-8 rounded-lg gradient-primary text-primary-foreground text-xs font-semibold gap-1.5"
                       >
@@ -963,30 +1073,48 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
                     <div className="space-y-2">
                       {dayData?.habits.map((habit) => {
                         const isBusy = togglingHabitId === habit.id;
+                        const isExpanded = Boolean(expandedItems[`habit-${habit.id}`]);
                         return (
-                          <button
+                          <div
                             key={habit.id}
-                            type="button"
-                            onClick={() => handleToggleHabit(habit)}
-                            disabled={isBusy}
-                            className={`w-full flex items-center justify-between gap-3 p-2.5 rounded-xl border text-left transition-all ${
+                            className={`w-full flex items-start justify-between gap-2.5 p-2.5 rounded-xl border transition-all ${
                               habit.completed
                                 ? "bg-emerald-500/10 border-emerald-500/30 text-foreground"
                                 : "bg-muted/30 border-border/50 hover:bg-muted/60 text-muted-foreground"
                             }`}
                           >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              {isBusy ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin text-primary flex-shrink-0" />
-                              ) : habit.completed ? (
-                                <SmallCheck />
-                              ) : (
-                                <SmallX />
-                              )}
-                              <span className="text-sm font-medium truncate">{display(habit.title)}</span>
+                            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleHabit(habit)}
+                                disabled={isBusy}
+                                className="mt-0.5 p-0.5 rounded hover:bg-background/60 shrink-0"
+                                aria-label="Toggle habit"
+                              >
+                                {isBusy ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-primary flex-shrink-0" />
+                                ) : habit.completed ? (
+                                  <SmallCheck />
+                                ) : (
+                                  <SmallX />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleExpandItem(`habit-${habit.id}`)}
+                                className={`text-sm font-medium text-left flex-1 min-w-0 leading-snug ${
+                                  isExpanded ? "whitespace-normal break-words" : "truncate"
+                                }`}
+                                title={display(habit.title)}
+                              >
+                                {display(habit.title)}
+                              </button>
                             </div>
-                            <span
-                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full flex-shrink-0 ${
+                            <button
+                              type="button"
+                              onClick={() => handleToggleHabit(habit)}
+                              disabled={isBusy}
+                              className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full flex-shrink-0 transition-opacity ${
                                 habit.completed
                                   ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
                                   : "bg-red-500/10 text-red-500"
@@ -995,8 +1123,8 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
                               {habit.completed
                                 ? t("common.done", "Fatto")
                                 : t("common.not_done", "Non fatto")}
-                            </span>
-                          </button>
+                            </button>
+                          </div>
                         );
                       })}
                     </div>
@@ -1014,36 +1142,43 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
                       <div className="space-y-2">
                         {dayData?.tasks.map((task) => {
                           const isBusy = togglingTaskId === task.id;
+                          const isExpanded = Boolean(expandedItems[`task-${task.id}`]);
                           return (
                             <div
                               key={task.id}
-                              className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border transition-all ${
+                              className={`flex items-start justify-between gap-2 p-2.5 rounded-xl border transition-all ${
                                 task.is_completed
                                   ? "bg-emerald-500/10 border-emerald-500/30 text-foreground"
                                   : "bg-muted/30 border-border/50 text-muted-foreground"
                               }`}
                             >
-                              <button
-                                type="button"
-                                onClick={() => handleToggleTask(task)}
-                                disabled={isBusy}
-                                className="flex items-center gap-2.5 flex-1 min-w-0 text-left"
-                              >
-                                {isBusy ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-primary flex-shrink-0" />
-                                ) : task.is_completed ? (
-                                  <SmallCheck />
-                                ) : (
-                                  <SmallX />
-                                )}
-                                <span
-                                  className={`text-sm font-medium truncate ${
-                                    task.is_completed ? "text-foreground" : "text-muted-foreground"
-                                  }`}
+                              <div className="flex items-start gap-2.5 flex-1 min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleTask(task)}
+                                  disabled={isBusy}
+                                  className="mt-0.5 p-0.5 rounded hover:bg-background/60 shrink-0"
+                                  aria-label="Toggle task"
+                                >
+                                  {isBusy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-primary flex-shrink-0" />
+                                  ) : task.is_completed ? (
+                                    <SmallCheck />
+                                  ) : (
+                                    <SmallX />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpandItem(`task-${task.id}`)}
+                                  className={`text-sm font-medium text-left flex-1 min-w-0 leading-snug ${
+                                    isExpanded ? "whitespace-normal break-words" : "truncate"
+                                  } ${task.is_completed ? "text-foreground" : "text-muted-foreground"}`}
+                                  title={display(task.title)}
                                 >
                                   {display(task.title)}
-                                </span>
-                              </button>
+                                </button>
+                              </div>
                               <div className="flex items-center gap-1.5 flex-shrink-0">
                                 <button
                                   type="button"
@@ -1108,10 +1243,11 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
                           const isBusy = updatingNotToDoId === item.id;
                           const isAvoided = item.status === "avoided";
                           const isBroken = item.status === "broken" || item.status === "failed";
+                          const isExpanded = Boolean(expandedItems[`nottodo-${item.id}`]);
                           return (
                             <div
                               key={item.id}
-                              className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border transition-all ${
+                              className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl border transition-all ${
                                 isAvoided
                                   ? "bg-emerald-500/10 border-emerald-500/30"
                                   : isBroken
@@ -1119,23 +1255,34 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
                                     : "bg-muted/30 border-border/50"
                               }`}
                             >
-                              <div className="flex items-center gap-2 min-w-0 flex-1">
-                                {isAvoided ? <SmallCheck /> : <SmallX />}
-                                <span className="text-sm font-medium truncate text-foreground">
+                              <button
+                                type="button"
+                                onClick={() => toggleExpandItem(`nottodo-${item.id}`)}
+                                className="flex items-start gap-2 min-w-0 flex-1 text-left"
+                                title={display(item.title)}
+                              >
+                                <span className="mt-0.5 shrink-0">
+                                  {isAvoided ? <SmallCheck /> : <SmallX />}
+                                </span>
+                                <span
+                                  className={`text-sm font-medium text-foreground leading-snug flex-1 min-w-0 ${
+                                    isExpanded ? "whitespace-normal break-words" : "line-clamp-1"
+                                  }`}
+                                >
                                   {display(item.title)}
                                 </span>
-                              </div>
-                              <div className="flex items-center gap-1 flex-shrink-0">
+                              </button>
+                              <div className="flex items-center gap-1.5 sm:shrink-0">
                                 <Button
                                   size="sm"
                                   variant={isAvoided ? "default" : "outline"}
                                   disabled={isBusy}
                                   onClick={() => handleUpdateNotToDo(item, "avoided")}
-                                  className={`h-7 px-2.5 text-xs gap-1 ${
+                                  className={`h-8 sm:h-7 px-2.5 text-xs gap-1 flex-1 sm:flex-initial ${
                                     isAvoided ? "bg-emerald-600 hover:bg-emerald-500 text-white border-transparent" : ""
                                   }`}
                                 >
-                                  <ShieldCheck className="h-3.5 w-3.5" />
+                                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
                                   {t("not_to_do_section.avoided", "Evitato")}
                                 </Button>
                                 <Button
@@ -1143,11 +1290,11 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
                                   variant={isBroken ? "default" : "outline"}
                                   disabled={isBusy}
                                   onClick={() => handleUpdateNotToDo(item, "broken")}
-                                  className={`h-7 px-2.5 text-xs gap-1 ${
+                                  className={`h-8 sm:h-7 px-2.5 text-xs gap-1 flex-1 sm:flex-initial ${
                                     isBroken ? "bg-destructive hover:bg-destructive/90 text-white border-transparent" : ""
                                   }`}
                                 >
-                                  <ShieldAlert className="h-3.5 w-3.5" />
+                                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
                                   {t("not_to_do_section.not_avoided", "Non evitato")}
                                 </Button>
                               </div>
@@ -1334,7 +1481,72 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
                             </button>
                           );
                         })}
+                        <button
+                          type="button"
+                          onClick={() => setShowCustomDaySummary((prev) => !prev)}
+                          className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-all flex items-center gap-1.5 ${
+                            showCustomDaySummary
+                              ? "bg-primary/15 text-primary border-primary/50 border-2"
+                              : "bg-muted/40 border-border/60 hover:bg-muted text-foreground"
+                          }`}
+                        >
+                          <Pencil className="h-3 w-3" />
+                          <span>{t("common.other", "Altro")}</span>
+                        </button>
                       </div>
+
+                      {daySummaryTags.filter((tag) => !DAY_SUMMARY_OPTIONS.some((o) => o.value === tag)).length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {daySummaryTags
+                            .filter((tag) => !DAY_SUMMARY_OPTIONS.some((o) => o.value === tag))
+                            .map((customTag) => (
+                              <span
+                                key={customTag}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary/10 text-primary text-xs font-medium"
+                              >
+                                {customTag}
+                                <button
+                                  type="button"
+                                  onClick={() => toggleReflectionTag("day_summary", customTag)}
+                                  className="ml-0.5 hover:opacity-75"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </span>
+                            ))}
+                        </div>
+                      )}
+
+                      {showCustomDaySummary && (
+                        <div className="flex gap-2 pt-1">
+                          <Input
+                            dir="ltr"
+                            placeholder={t("evening_reflection.other_day_placeholder", "Descrivi la tua giornata...")}
+                            value={customDaySummaryInput}
+                            onChange={(e) => {
+                              setCustomDaySummaryInput(e.target.value);
+                              setReflectionDirty(true);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                addCustomReflectionTag("day_summary");
+                              }
+                            }}
+                            className="h-9 text-xs flex-1"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => addCustomReflectionTag("day_summary")}
+                            disabled={!customDaySummaryInput.trim()}
+                            className="h-9 px-3 shrink-0"
+                          >
+                            <Plus className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      )}
                     </div>
 
                     {/* Gratitude items */}
@@ -1345,6 +1557,7 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
                       </label>
                       <div className="flex gap-2">
                         <Input
+                          dir="ltr"
                           placeholder={t("evening_reflection.grateful_placeholder", "Aggiungi qualcosa per cui sei grato...")}
                           value={newGratitude}
                           onChange={(e) => setNewGratitude(e.target.value)}
@@ -1368,14 +1581,14 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
                           {gratefulFor.map((item, idx) => (
                             <span
                               key={idx}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-pink-500/10 text-pink-600 dark:text-pink-400 text-xs font-medium"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-pink-500/10 text-pink-600 dark:text-pink-400 text-xs font-medium break-words"
                             >
-                              <Heart className="h-3 w-3" />
+                              <Heart className="h-3 w-3 shrink-0" />
                               {display(item)}
                               <button
                                 type="button"
                                 onClick={() => handleRemoveGratitude(idx)}
-                                className="ml-1 hover:text-pink-800 dark:hover:text-pink-200"
+                                className="ml-1 hover:text-pink-800 dark:hover:text-pink-200 shrink-0"
                               >
                                 <X className="h-3 w-3" />
                               </button>
@@ -1412,7 +1625,72 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
                             </button>
                           );
                         })}
+                        <button
+                          type="button"
+                          onClick={() => setShowCustomLesson((prev) => !prev)}
+                          className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-all flex items-center gap-1.5 ${
+                            showCustomLesson
+                              ? "bg-primary/15 text-primary border-primary/50 border-2"
+                              : "bg-muted/40 border-border/60 hover:bg-muted text-foreground"
+                          }`}
+                        >
+                          <Pencil className="h-3 w-3" />
+                          <span>{t("common.other", "Altro")}</span>
+                        </button>
                       </div>
+
+                      {lessonsTags.filter((tag) => !LESSONS_OPTIONS.some((o) => o.value === tag)).length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {lessonsTags
+                            .filter((tag) => !LESSONS_OPTIONS.some((o) => o.value === tag))
+                            .map((customTag) => (
+                              <span
+                                key={customTag}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-medium"
+                              >
+                                {customTag}
+                                <button
+                                  type="button"
+                                  onClick={() => toggleReflectionTag("lessons_learned", customTag)}
+                                  className="ml-0.5 hover:opacity-75"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </span>
+                            ))}
+                        </div>
+                      )}
+
+                      {showCustomLesson && (
+                        <div className="flex gap-2 pt-1">
+                          <Input
+                            dir="ltr"
+                            placeholder={t("evening_reflection.other_lesson_placeholder", "Scrivi una lezione appresa...")}
+                            value={customLessonInput}
+                            onChange={(e) => {
+                              setCustomLessonInput(e.target.value);
+                              setReflectionDirty(true);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                addCustomReflectionTag("lessons_learned");
+                              }
+                            }}
+                            className="h-9 text-xs flex-1"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => addCustomReflectionTag("lessons_learned")}
+                            disabled={!customLessonInput.trim()}
+                            className="h-9 px-3 shrink-0"
+                          >
+                            <Plus className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      )}
                     </div>
 
                     {/* Save Reflection Button */}
@@ -1423,7 +1701,11 @@ export function DayDetailModal({ date, open, onClose, onUpdated }: DayDetailModa
                         disabled={
                           savingReflection ||
                           (!reflectionDirty && !!reflectionId) ||
-                          (daySummaryTags.length === 0 && gratefulFor.length === 0 && lessonsTags.length === 0)
+                          (daySummaryTags.length === 0 &&
+                            !customDaySummaryInput.trim() &&
+                            gratefulFor.length === 0 &&
+                            lessonsTags.length === 0 &&
+                            !customLessonInput.trim())
                         }
                         className="gap-1.5 bg-[#9B5BDB] hover:bg-[#8b4bca] text-white font-semibold shadow-soft rounded-xl"
                       >

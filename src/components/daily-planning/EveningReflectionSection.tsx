@@ -1,9 +1,23 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Moon, Heart, Lightbulb, Save, Plus, X, Check, PartyPopper, Zap, Coffee, Book, Smile, Target } from "lucide-react";
+import {
+  Moon,
+  Heart,
+  Lightbulb,
+  Save,
+  Plus,
+  X,
+  Check,
+  PartyPopper,
+  Zap,
+  Coffee,
+  Book,
+  Smile,
+  Target,
+  PenLine,
+} from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import LoadingSpinner from "@/components/LoadingSpinner";
 import { useTranslation } from "react-i18next";
@@ -21,6 +35,8 @@ interface EveningReflectionSectionProps {
   reflectionDate: string;
 }
 
+const PRESET_DAY_SUMMARY_VALUES = ["productive", "relaxing", "challenging", "learning", "social", "mixed"];
+const PRESET_LESSONS_VALUES = ["patience", "focus", "self_care", "gratitude", "resilience", "balance"];
 
 export function EveningReflectionSection({ userId, reflectionDate }: EveningReflectionSectionProps) {
   const [reflection, setReflection] = useState<DailyReflection>({
@@ -30,6 +46,10 @@ export function EveningReflectionSection({ userId, reflectionDate }: EveningRefl
     original_language: null,
   });
   const [newGratitude, setNewGratitude] = useState("");
+  const [showCustomDayInput, setShowCustomDayInput] = useState(false);
+  const [customDayText, setCustomDayText] = useState("");
+  const [showCustomLessonInput, setShowCustomLessonInput] = useState(false);
+  const [customLessonText, setCustomLessonText] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
@@ -59,58 +79,81 @@ export function EveningReflectionSection({ userId, reflectionDate }: EveningRefl
     if (error) {
       console.error("Error fetching reflection:", error);
     } else if (data) {
-      const parseArray = (value: any): string[] => {
-        if (Array.isArray(value)) return value;
-        if (typeof value === 'string') {
+      const parseArray = (value: unknown): string[] => {
+        if (Array.isArray(value)) return value.map(String);
+        if (typeof value === "string") {
           try {
             const parsed = JSON.parse(value);
-            return Array.isArray(parsed) ? parsed : [value];
+            return Array.isArray(parsed) ? parsed.map(String) : [value];
           } catch {
-            return [value];
+            return value.trim() ? [value] : [];
           }
         }
         return [];
       };
+      const loadedDaySummary = parseArray(data.day_summary);
+      const loadedLessons = parseArray(data.lessons_learned);
       setReflection({
         id: data.id,
-        day_summary: parseArray(data.day_summary),
+        day_summary: loadedDaySummary,
         grateful_for: data.grateful_for || [],
-        lessons_learned: parseArray(data.lessons_learned),
-        original_language: (data as any).original_language,
+        lessons_learned: loadedLessons,
+        original_language: (data as { original_language?: string | null }).original_language ?? null,
       });
+      if (loadedDaySummary.some((v) => !PRESET_DAY_SUMMARY_VALUES.includes(v))) {
+        setShowCustomDayInput(true);
+      }
+      if (loadedLessons.some((v) => !PRESET_LESSONS_VALUES.includes(v))) {
+        setShowCustomLessonInput(true);
+      }
     }
     setLoading(false);
   };
 
   const addGratitude = () => {
-    if (!newGratitude.trim() || reflection.grateful_for.length >= 3) return;
-    setReflection({
-      ...reflection,
-      grateful_for: [...reflection.grateful_for, newGratitude.trim()],
-    });
+    const trimmed = newGratitude.trim();
+    if (!trimmed || reflection.grateful_for.length >= 3) return;
+    setReflection((prev) => ({
+      ...prev,
+      grateful_for: [...prev.grateful_for, trimmed],
+    }));
     setNewGratitude("");
     setHasUnsavedChanges(true);
   };
 
   const removeGratitude = (index: number) => {
-    setReflection({
-      ...reflection,
-      grateful_for: reflection.grateful_for.filter((_, i) => i !== index),
+    setReflection((prev) => ({
+      ...prev,
+      grateful_for: prev.grateful_for.filter((_, i) => i !== index),
+    }));
+    setHasUnsavedChanges(true);
+  };
+
+  const toggleTag = (field: "day_summary" | "lessons_learned", value: string) => {
+    setReflection((prev) => {
+      const currentArray = prev[field];
+      const newArray = currentArray.includes(value)
+        ? currentArray.filter((item) => item !== value)
+        : [...currentArray, value];
+      return { ...prev, [field]: newArray };
     });
     setHasUnsavedChanges(true);
   };
 
-  const toggleTag = (field: 'day_summary' | 'lessons_learned', value: string) => {
-    const currentArray = reflection[field];
-    const newArray = currentArray.includes(value)
-      ? currentArray.filter(item => item !== value)
-      : [...currentArray, value];
-    setReflection({ ...reflection, [field]: newArray });
-    setHasUnsavedChanges(true);
-  };
+  const addCustomTag = (field: "day_summary" | "lessons_learned") => {
+    const raw = field === "day_summary" ? customDayText : customLessonText;
+    const trimmed = raw.trim();
+    if (!trimmed) return;
 
-  const updateField = (field: keyof DailyReflection, value: string) => {
-    setReflection({ ...reflection, [field]: value });
+    setReflection((prev) => {
+      if (prev[field].includes(trimmed)) return prev;
+      return { ...prev, [field]: [...prev[field], trimmed] };
+    });
+    if (field === "day_summary") {
+      setCustomDayText("");
+    } else {
+      setCustomLessonText("");
+    }
     setHasUnsavedChanges(true);
   };
 
@@ -118,17 +161,26 @@ export function EveningReflectionSection({ userId, reflectionDate }: EveningRefl
     if (!userId) return;
     setSaving(true);
 
-    const isComplete = 
-      reflection.day_summary.length > 0 && 
-      reflection.grateful_for.length > 0 && 
-      reflection.lessons_learned.length > 0;
+    // Include any pending typed custom text so the user never loses what they typed before clicking Save
+    const finalDaySummary = [...reflection.day_summary];
+    if (customDayText.trim() && !finalDaySummary.includes(customDayText.trim())) {
+      finalDaySummary.push(customDayText.trim());
+    }
+    const finalGratitude = [...reflection.grateful_for];
+    if (newGratitude.trim() && finalGratitude.length < 3) {
+      finalGratitude.push(newGratitude.trim());
+    }
+    const finalLessons = [...reflection.lessons_learned];
+    if (customLessonText.trim() && !finalLessons.includes(customLessonText.trim())) {
+      finalLessons.push(customLessonText.trim());
+    }
 
     const reflectionData = {
       user_id: userId,
       reflection_date: reflectionDate,
-      day_summary: JSON.stringify(reflection.day_summary),
-      grateful_for: reflection.grateful_for,
-      lessons_learned: JSON.stringify(reflection.lessons_learned),
+      day_summary: JSON.stringify(finalDaySummary),
+      grateful_for: finalGratitude,
+      lessons_learned: JSON.stringify(finalLessons),
       original_language: reflection.original_language || i18n.resolvedLanguage || i18n.language || "it",
     };
 
@@ -146,7 +198,13 @@ export function EveningReflectionSection({ userId, reflectionDate }: EveningRefl
         .single();
       error = insertError;
       if (data) {
-        setReflection({ ...reflection, id: data.id });
+        setReflection((prev) => ({
+          ...prev,
+          id: data.id,
+          day_summary: finalDaySummary,
+          grateful_for: finalGratitude,
+          lessons_learned: finalLessons,
+        }));
       }
     }
 
@@ -157,84 +215,115 @@ export function EveningReflectionSection({ userId, reflectionDate }: EveningRefl
         variant: "destructive",
       });
     } else {
+      setReflection((prev) => ({
+        ...prev,
+        day_summary: finalDaySummary,
+        grateful_for: finalGratitude,
+        lessons_learned: finalLessons,
+      }));
+      setCustomDayText("");
+      setNewGratitude("");
+      setCustomLessonText("");
       setHasUnsavedChanges(false);
-      
-      // Show motivational message
-      const randomMessage = MOTIVATIONAL_MESSAGES[Math.floor(Math.random() * MOTIVATIONAL_MESSAGES.length)];
-      setMotivationMessage(randomMessage);
-      setShowMotivation(true);
-      
+
+      const randomMessage =
+        Array.isArray(MOTIVATIONAL_MESSAGES) && MOTIVATIONAL_MESSAGES.length > 0
+          ? MOTIVATIONAL_MESSAGES[Math.floor(Math.random() * MOTIVATIONAL_MESSAGES.length)]
+          : "";
+      if (randomMessage) {
+        setMotivationMessage(randomMessage);
+        setShowMotivation(true);
+        setTimeout(() => setShowMotivation(false), 5000);
+      }
+
       toast({
         title: t("evening_reflection.reflection_saved"),
         description: t("evening_reflection.reflection_saved_desc"),
       });
-
-
-      // Hide motivation after 5 seconds
-      setTimeout(() => setShowMotivation(false), 5000);
     }
     setSaving(false);
   };
 
-  const isComplete = 
-    reflection.day_summary.length > 0 && 
-    reflection.grateful_for.length > 0 && 
-    reflection.lessons_learned.length > 0;
-
   const daySummaryOptions = [
-    { value: "productive", label: "Produttivo", icon: Zap, color: "bg-blue-500/20 text-blue-600 border-blue-500/30" },
-    { value: "relaxing", label: "Rilassante", icon: Coffee, color: "bg-green-500/20 text-green-600 border-green-500/30" },
-    { value: "challenging", label: "Sfida", icon: Target, color: "bg-orange-500/20 text-orange-600 border-orange-500/30" },
-    { value: "learning", label: "Imparativo", icon: Book, color: "bg-purple-500/20 text-purple-600 border-purple-500/30" },
-    { value: "social", label: "Sociale", icon: Smile, color: "bg-pink-500/20 text-pink-600 border-pink-500/30" },
-    { value: "mixed", label: "Misto", icon: Moon, color: "bg-gray-500/20 text-gray-600 border-gray-500/30" },
+    { value: "productive", label: "Produttivo", icon: Zap },
+    { value: "relaxing", label: "Rilassante", icon: Coffee },
+    { value: "challenging", label: "Sfida", icon: Target },
+    { value: "learning", label: "Imparativo", icon: Book },
+    { value: "social", label: "Sociale", icon: Smile },
+    { value: "mixed", label: "Misto", icon: Moon },
   ];
 
   const lessonsOptions = [
-    { value: "patience", label: "Pazienza", icon: Moon, color: "bg-indigo-500/20 text-indigo-600 border-indigo-500/30" },
-    { value: "focus", label: "Focus", icon: Target, color: "bg-blue-500/20 text-blue-600 border-blue-500/30" },
-    { value: "self_care", label: "Self-care", icon: Heart, color: "bg-pink-500/20 text-pink-600 border-pink-500/30" },
-    { value: "gratitude", label: "Gratitudine", icon: Lightbulb, color: "bg-yellow-500/20 text-yellow-600 border-yellow-500/30" },
-    { value: "resilience", label: "Resilienza", icon: Zap, color: "bg-orange-500/20 text-orange-600 border-orange-500/30" },
-    { value: "balance", label: "Equilibrio", icon: Coffee, color: "bg-green-500/20 text-green-600 border-green-500/30" },
+    { value: "patience", label: "Pazienza", icon: Moon },
+    { value: "focus", label: "Focus", icon: Target },
+    { value: "self_care", label: "Self-care", icon: Heart },
+    { value: "gratitude", label: "Gratitudine", icon: Lightbulb },
+    { value: "resilience", label: "Resilienza", icon: Zap },
+    { value: "balance", label: "Equilibrio", icon: Coffee },
   ];
 
+  const customDayTags = reflection.day_summary.filter((v) => !PRESET_DAY_SUMMARY_VALUES.includes(v));
+  const customLessonTags = reflection.lessons_learned.filter((v) => !PRESET_LESSONS_VALUES.includes(v));
+
+  const hasAnyContent =
+    reflection.day_summary.length > 0 ||
+    reflection.grateful_for.length > 0 ||
+    reflection.lessons_learned.length > 0 ||
+    customDayText.trim().length > 0 ||
+    newGratitude.trim().length > 0 ||
+    customLessonText.trim().length > 0;
+
   return (
-    <Card className="glass shadow-card animate-slide-up border-2 border-primary/10" style={{ animationDelay: "0.3s" }}>
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="flex items-center gap-2 text-lg">
-            <div className="p-2 rounded-lg gradient-calm">
-              <Moon className="h-5 w-5 text-primary-foreground" />
-            </div>
-            {t("evening_reflection.title")}
-          </CardTitle>
-          <div className="flex items-center gap-2">
-            {hasUnsavedChanges && (
-              <span className="text-xs text-muted-foreground">{t("common.unsaved")}</span>
-            )}
+    <section className="rounded-3xl border border-border/60 bg-card/90 shadow-sm overflow-hidden">
+      {/* Calm Header */}
+      <div className="px-5 sm:px-6 pt-5 pb-4 flex items-center justify-between border-b border-border/40">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-2xl bg-[#9B5BDB]/12 flex items-center justify-center shrink-0">
+            <Moon className="h-4.5 w-4.5 text-[#9B5BDB]" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-foreground leading-tight">
+              {t("evening_reflection.title")}
+            </h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {t("evening_reflection.calm_subtitle", "Tre brevi spunti per chiudere la giornata con chiarezza")}
+            </p>
           </div>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-6">
+        {hasUnsavedChanges && (
+          <span className="text-xs font-medium text-amber-500 shrink-0">
+            {t("common.unsaved")}
+          </span>
+        )}
+      </div>
+
+      <div className="px-5 sm:px-6 py-2">
         {loading ? (
-          <div className="flex items-center justify-center py-8"><LoadingSpinner /></div>
+          <div className="flex items-center justify-center py-10">
+            <LoadingSpinner />
+          </div>
         ) : (
-          <>
-            {/* Motivational Message */}
+          <div className="divide-y divide-border/40">
             {showMotivation && (
-              <div className="p-4 rounded-lg bg-success/10 border border-success/20 flex items-center gap-3 animate-scale-in">
-                <PartyPopper className="h-6 w-6 text-success shrink-0" />
-                <p className="text-sm font-medium text-success">{motivationMessage}</p>
+              <div className="py-4">
+                <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-3 animate-scale-in">
+                  <PartyPopper className="h-5 w-5 text-emerald-500 shrink-0" />
+                  <p className="text-sm font-medium text-emerald-600 dark:text-emerald-400">
+                    {motivationMessage}
+                  </p>
+                </div>
               </div>
             )}
 
-            {/* Day Summary */}
-            <div className="space-y-2">
-              <label className="text-sm font-medium flex items-center gap-2">
-                <Moon className="h-4 w-4 text-muted-foreground" />
-                {t("evening_reflection.how_was_day")}
-              </label>
+            {/* 01. Day Summary */}
+            <div className="py-5 space-y-3.5">
+              <div className="flex items-baseline gap-2">
+                <span className="text-xs font-mono font-semibold text-[#9B5BDB]/80">01</span>
+                <label className="text-sm font-semibold text-foreground">
+                  {t("evening_reflection.how_was_day")}
+                </label>
+              </div>
+
               <div className="flex flex-wrap gap-2">
                 {daySummaryOptions.map((option) => {
                   const Icon = option.icon;
@@ -242,69 +331,162 @@ export function EveningReflectionSection({ userId, reflectionDate }: EveningRefl
                   return (
                     <button
                       key={option.value}
-                      onClick={() => toggleTag('day_summary', option.value)}
-                      className={`px-3 py-2 rounded-lg border transition-all flex items-center gap-2 ${
-                        isSelected ? option.color + " border-2" : "bg-muted/50 border-border hover:bg-muted"
+                      type="button"
+                      onClick={() => toggleTag("day_summary", option.value)}
+                      className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm transition-all flex items-center gap-2 active:scale-[0.98] ${
+                        isSelected
+                          ? "bg-[#9B5BDB]/15 border-[#9B5BDB]/60 text-foreground font-medium"
+                          : "bg-muted/35 border-border/50 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                       }`}
                     >
-                      <Icon className="h-4 w-4" />
-                      <span className="text-sm">{t(`evening_reflection.moods.${option.value}`, option.label)}</span>
-                      {isSelected && <Check className="h-3 w-3 ml-1" />}
+                      <Icon className={`h-4 w-4 ${isSelected ? "text-[#9B5BDB]" : ""}`} />
+                      <span>{t(`evening_reflection.moods.${option.value}`, option.label)}</span>
+                      {isSelected && <Check className="h-3.5 w-3.5 text-[#9B5BDB]" />}
                     </button>
                   );
                 })}
+
+                <button
+                  type="button"
+                  onClick={() => setShowCustomDayInput((prev) => !prev)}
+                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm transition-all flex items-center gap-2 active:scale-[0.98] ${
+                    showCustomDayInput || customDayTags.length > 0
+                      ? "bg-[#9B5BDB]/15 border-[#9B5BDB]/60 text-foreground font-medium"
+                      : "bg-muted/35 border-dashed border-border text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  }`}
+                >
+                  <PenLine className="h-4 w-4 text-[#9B5BDB]" />
+                  <span>{t("trigger_tracking.emotions.other", "Altro")}</span>
+                </button>
               </div>
+
+              {showCustomDayInput && (
+                <div className="flex gap-2 pt-1 animate-fade-in">
+                  <Input
+                    dir="ltr"
+                    placeholder={t("evening_reflection.day_placeholder", "Scrivi liberamente com'è andata...")}
+                    value={customDayText}
+                    onChange={(e) => {
+                      setCustomDayText(e.target.value);
+                      setHasUnsavedChanges(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addCustomTag("day_summary");
+                      }
+                    }}
+                    className="flex-1 min-w-0 h-11 rounded-xl bg-background text-base sm:text-sm"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => addCustomTag("day_summary")}
+                    disabled={!customDayText.trim()}
+                    className="h-11 px-3.5 rounded-xl shrink-0"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                </div>
+              )}
+
+              {customDayTags.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {customDayTags.map((customVal) => (
+                    <span
+                      key={customVal}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#9B5BDB]/12 text-foreground text-sm border border-[#9B5BDB]/30"
+                    >
+                      <span className="break-words">{customVal}</span>
+                      <button
+                        type="button"
+                        onClick={() => toggleTag("day_summary", customVal)}
+                        className="text-muted-foreground hover:text-foreground p-0.5"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Gratitude */}
-            <div className="space-y-2">
-              <label className="text-sm font-medium flex items-center gap-2">
-                <Heart className="h-4 w-4 text-pink-500" />
-                {t("evening_reflection.grateful_for")}
-              </label>
+            {/* 02. Gratitude */}
+            <div className="py-5 space-y-3.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-xs font-mono font-semibold text-[#9B5BDB]/80">02</span>
+                  <label className="text-sm font-semibold text-foreground">
+                    {t("evening_reflection.grateful_for")}
+                  </label>
+                </div>
+                <span className="text-xs font-mono tabular-nums text-muted-foreground">
+                  {reflection.grateful_for.length}/3
+                </span>
+              </div>
+
               <div className="flex gap-2">
                 <Input
+                  dir="ltr"
                   placeholder={t("evening_reflection.grateful_placeholder")}
                   value={newGratitude}
-                  onChange={(e) => setNewGratitude(e.target.value)}
-                  onKeyPress={(e) => e.key === "Enter" && addGratitude()}
+                  onChange={(e) => {
+                    setNewGratitude(e.target.value);
+                    setHasUnsavedChanges(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addGratitude();
+                    }
+                  }}
                   disabled={reflection.grateful_for.length >= 3}
-                  className="flex-1"
+                  className="flex-1 min-w-0 h-11 rounded-xl bg-background text-base sm:text-sm"
                 />
-                <Button 
-                  onClick={addGratitude} 
-                  size="icon" 
+                <Button
+                  type="button"
+                  onClick={addGratitude}
                   variant="outline"
-                  disabled={reflection.grateful_for.length >= 3}
+                  disabled={reflection.grateful_for.length >= 3 || !newGratitude.trim()}
+                  className="h-11 px-3.5 rounded-xl shrink-0"
                 >
                   <Plus className="h-4 w-4" />
                 </Button>
               </div>
-              <div className="flex flex-wrap gap-2 mt-2">
-                {reflection.grateful_for.map((item, index) => (
-                  <span
-                    key={index}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-pink-500/10 text-pink-600 text-sm"
-                  >
-                    <Heart className="h-3 w-3" />
-                    {item}
-                    <button
-                      onClick={() => removeGratitude(index)}
-                      className="ml-1 hover:text-pink-800"
+
+              {reflection.grateful_for.length > 0 && (
+                <div className="space-y-2 pt-1">
+                  {reflection.grateful_for.map((item, index) => (
+                    <div
+                      key={index}
+                      className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-muted/40 border border-border/50 text-sm text-foreground"
                     >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Heart className="h-3.5 w-3.5 text-rose-500 shrink-0" />
+                        <span className="break-words">{item}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeGratitude(index)}
+                        className="text-muted-foreground hover:text-destructive p-1 shrink-0"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Lessons Learned */}
-            <div className="space-y-2">
-              <label className="text-sm font-medium flex items-center gap-2">
-                <Lightbulb className="h-4 w-4 text-yellow-500" />
-                {t("evening_reflection.lessons_learned")}
-              </label>
+            {/* 03. Lessons Learned */}
+            <div className="py-5 space-y-3.5">
+              <div className="flex items-baseline gap-2">
+                <span className="text-xs font-mono font-semibold text-[#9B5BDB]/80">03</span>
+                <label className="text-sm font-semibold text-foreground">
+                  {t("evening_reflection.lessons_learned")}
+                </label>
+              </div>
+
               <div className="flex flex-wrap gap-2">
                 {lessonsOptions.map((option) => {
                   const Icon = option.icon;
@@ -312,26 +494,92 @@ export function EveningReflectionSection({ userId, reflectionDate }: EveningRefl
                   return (
                     <button
                       key={option.value}
-                      onClick={() => toggleTag('lessons_learned', option.value)}
-                      className={`px-3 py-2 rounded-lg border transition-all flex items-center gap-2 ${
-                        isSelected ? option.color + " border-2" : "bg-muted/50 border-border hover:bg-muted"
+                      type="button"
+                      onClick={() => toggleTag("lessons_learned", option.value)}
+                      className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm transition-all flex items-center gap-2 active:scale-[0.98] ${
+                        isSelected
+                          ? "bg-[#9B5BDB]/15 border-[#9B5BDB]/60 text-foreground font-medium"
+                          : "bg-muted/35 border-border/50 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                       }`}
                     >
-                      <Icon className="h-4 w-4" />
-                      <span className="text-sm">{t(`evening_reflection.lessons.${option.value}`, option.label)}</span>
-                      {isSelected && <Check className="h-3 w-3 ml-1" />}
+                      <Icon className={`h-4 w-4 ${isSelected ? "text-[#9B5BDB]" : ""}`} />
+                      <span>{t(`evening_reflection.lessons.${option.value}`, option.label)}</span>
+                      {isSelected && <Check className="h-3.5 w-3.5 text-[#9B5BDB]" />}
                     </button>
                   );
                 })}
+
+                <button
+                  type="button"
+                  onClick={() => setShowCustomLessonInput((prev) => !prev)}
+                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm transition-all flex items-center gap-2 active:scale-[0.98] ${
+                    showCustomLessonInput || customLessonTags.length > 0
+                      ? "bg-[#9B5BDB]/15 border-[#9B5BDB]/60 text-foreground font-medium"
+                      : "bg-muted/35 border-dashed border-border text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  }`}
+                >
+                  <PenLine className="h-4 w-4 text-[#9B5BDB]" />
+                  <span>{t("trigger_tracking.emotions.other", "Altro")}</span>
+                </button>
               </div>
+
+              {showCustomLessonInput && (
+                <div className="flex gap-2 pt-1 animate-fade-in">
+                  <Input
+                    dir="ltr"
+                    placeholder={t("evening_reflection.lessons_placeholder", "Scrivi una lezione appresa o cosa migliorare...")}
+                    value={customLessonText}
+                    onChange={(e) => {
+                      setCustomLessonText(e.target.value);
+                      setHasUnsavedChanges(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addCustomTag("lessons_learned");
+                      }
+                    }}
+                    className="flex-1 min-w-0 h-11 rounded-xl bg-background text-base sm:text-sm"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => addCustomTag("lessons_learned")}
+                    disabled={!customLessonText.trim()}
+                    className="h-11 px-3.5 rounded-xl shrink-0"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                </div>
+              )}
+
+              {customLessonTags.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {customLessonTags.map((customVal) => (
+                    <span
+                      key={customVal}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#9B5BDB]/12 text-foreground text-sm border border-[#9B5BDB]/30"
+                    >
+                      <span className="break-words">{customVal}</span>
+                      <button
+                        type="button"
+                        onClick={() => toggleTag("lessons_learned", customVal)}
+                        className="text-muted-foreground hover:text-foreground p-0.5"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Save Button */}
-            <div className="flex justify-end">
-              <Button 
-                onClick={saveReflection} 
-                disabled={saving || !hasUnsavedChanges || !(reflection.day_summary.length > 0 || reflection.grateful_for.length > 0 || reflection.lessons_learned.length > 0)}
-                className="gap-2 bg-[#9B5BDB] hover:bg-[#8b4bca] text-white font-semibold shadow-soft"
+            <div className="py-5">
+              <Button
+                onClick={saveReflection}
+                disabled={saving || !hasUnsavedChanges || !hasAnyContent}
+                className="w-full h-12 rounded-2xl gap-2 bg-[#9B5BDB] hover:bg-[#8b4bca] text-white font-semibold shadow-soft"
               >
                 {saving ? (
                   <>{t("common.saving")}</>
@@ -343,9 +591,9 @@ export function EveningReflectionSection({ userId, reflectionDate }: EveningRefl
                 )}
               </Button>
             </div>
-          </>
+          </div>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }

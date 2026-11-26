@@ -98,8 +98,12 @@ export function ActiveHabitsSection({ userId, targetDate }: ActiveHabitsSectionP
   const toggleHabit = async (habit: Habit) => {
     if (!userId) return;
 
-    if (habit.completed_today) {
-      // Remove log
+    const wasCompleted = habit.completed_today;
+    setHabits((prev) =>
+      prev.map((h) => (h.id === habit.id ? { ...h, completed_today: !wasCompleted } : h))
+    );
+
+    if (wasCompleted) {
       const { error } = await supabase
         .from("habit_logs")
         .delete()
@@ -108,15 +112,16 @@ export function ActiveHabitsSection({ userId, targetDate }: ActiveHabitsSectionP
         .eq("completed_at", targetDate);
 
       if (error) {
+        setHabits((prev) =>
+          prev.map((h) => (h.id === habit.id ? { ...h, completed_today: wasCompleted } : h))
+        );
         toast({
           title: t("common.error"),
           description: t("active_habits_section.error_remove"),
           variant: "destructive",
         });
-        return;
       }
     } else {
-      // Add log
       const { error } = await supabase
         .from("habit_logs")
         .insert({
@@ -126,18 +131,16 @@ export function ActiveHabitsSection({ userId, targetDate }: ActiveHabitsSectionP
         });
 
       if (error) {
+        setHabits((prev) =>
+          prev.map((h) => (h.id === habit.id ? { ...h, completed_today: wasCompleted } : h))
+        );
         toast({
           title: t("common.error"),
           description: t("active_habits_section.error_mark"),
           variant: "destructive",
         });
-        return;
       }
     }
-
-    setHabits(habits.map(h => 
-      h.id === habit.id ? { ...h, completed_today: !h.completed_today } : h
-    ));
   };
 
   const completedCount = habits.filter(h => h.completed_today).length;
